@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-blocker-options"
+description = "Enables the blocker_options command without any pre-configured scope."
+commands.allow = ["blocker_options"]
+
+[[permission]]
+identifier = "deny-blocker-options"
+description = "Denies the blocker_options command without any pre-configured scope."
+commands.deny = ["blocker_options"]

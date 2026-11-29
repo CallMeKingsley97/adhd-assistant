@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-crisis-check"
+description = "Enables the crisis_check command without any pre-configured scope."
+commands.allow = ["crisis_check"]
+
+[[permission]]
+identifier = "deny-crisis-check"
+description = "Denies the crisis_check command without any pre-configured scope."
+commands.deny = ["crisis_check"]

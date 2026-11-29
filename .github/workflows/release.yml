@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-14
+            label: macOS (Apple Silicon)
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - platform: windows-latest
+            label: Windows (x64)
+            target: x86_64-pc-windows-msvc
+            bundles: msi,nsis
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.13.1
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.95.0
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and publish
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: pnpm tauri
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          tagName: v__VERSION__
+          releaseName: "ADHD 卡点救援 v__VERSION__"
+          releaseBody: |
+            首个可安装版本（MVP）。
+
+            **安装包**
+            - macOS：`.dmg`，仅支持 Apple Silicon（M 系列）。未签名/未公证，首次打开需右键 →「打开」。
+            - Windows：`.msi` / `.exe`（NSIS 安装器），未签名，SmartScreen 可能提示「更多信息 → 仍要运行」。
+
+            **说明**
+            - 数据全部保存在本机（SQLite + 系统钥匙串加密），不上传。
+            - AI 增强默认关闭；需要时通过 `ADHD_LLM_BASE_URL` / `ADHD_LLM_MODEL` / `ADHD_LLM_API_KEY` 环境变量接入。
+            - 没有红点、没有连续打卡、没有完成率——这里只记录你实际做了什么。
+          releaseDraft: false
+          prerelease: false

@@ -1,0 +1,40 @@
+[package]
+name = "adhd-ai-assistant"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "adhd_ai_assistant_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+adhd-domain = { path = "../crates/adhd-domain" }
+adhd-store = { path = "../crates/adhd-store" }
+adhd-intelligence = { path = "../crates/adhd-intelligence" }
+adhd-shell = { path = "../crates/adhd-shell" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tauri.workspace = true
+tauri-plugin-global-shortcut.workspace = true
+tauri-plugin-notification.workspace = true
+tauri-plugin-single-instance.workspace = true
+tauri-plugin-autostart.workspace = true
+# `adhd_shell::platform::Platform` 用 `#[async_trait]` 声明，实现侧必须用同一宏
+async-trait = "0.1"
+
+# 全屏检测（`src/fullscreen.rs`）：只读窗口 layer/边界/所属进程，不读标题，
+# 因此不需要「屏幕录制」授权。Windows 侧待真机兼容矩阵验证后再接。
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+core-graphics = "0.25"

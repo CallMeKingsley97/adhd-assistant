@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breakdown-cancel"
+description = "Enables the breakdown_cancel command without any pre-configured scope."
+commands.allow = ["breakdown_cancel"]
+
+[[permission]]
+identifier = "deny-breakdown-cancel"
+description = "Denies the breakdown_cancel command without any pre-configured scope."
+commands.deny = ["breakdown_cancel"]

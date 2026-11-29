@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-capture-submit"
+description = "Enables the capture_submit command without any pre-configured scope."
+commands.allow = ["capture_submit"]
+
+[[permission]]
+identifier = "deny-capture-submit"
+description = "Denies the capture_submit command without any pre-configured scope."
+commands.deny = ["capture_submit"]

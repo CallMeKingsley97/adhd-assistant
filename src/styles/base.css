@@ -1,0 +1,236 @@
+/* 基础排版、可访问性与动效实现。颜色/字号一律取 tokens.css。 */
+
+@layer base {
+  html {
+    font-size: calc(16px * var(--scale, 1));
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body-lh);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* 捕获窗与悬浮条是透明浮窗，不铺纸底。 */
+  html[data-window="capture"] body,
+  html[data-window="bar"] body {
+    background: transparent;
+    overflow: hidden;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  ::selection {
+    background: var(--action-soft);
+    color: var(--ink);
+  }
+
+  /* 统一焦点环：2px + 2px offset。禁止无替代地去掉焦点。 */
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 0.625rem;
+    height: 0.625rem;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 0.1875rem solid transparent;
+    border-radius: var(--radius-pill);
+    background-clip: content-box;
+    background-color: var(--border-strong);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer utilities {
+  /* ---- 字号阶梯 ---- */
+  .t-display {
+    font-size: var(--text-display);
+    line-height: var(--text-display-lh);
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+
+  .t-h1 {
+    font-size: var(--text-h1);
+    line-height: var(--text-h1-lh);
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+
+  .t-h2 {
+    font-size: var(--text-h2);
+    line-height: var(--text-h2-lh);
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+
+  .t-body {
+    font-size: var(--text-body);
+    line-height: var(--text-body-lh);
+    font-weight: 400;
+  }
+
+  .t-body-strong {
+    font-size: var(--text-body-strong);
+    line-height: var(--text-body-strong-lh);
+    font-weight: 500;
+  }
+
+  .t-caption {
+    font-size: var(--text-caption);
+    line-height: var(--text-caption-lh);
+    font-weight: 400;
+  }
+
+  .t-micro {
+    font-size: var(--text-micro);
+    line-height: var(--text-micro-lh);
+    font-weight: 500;
+  }
+
+  .t-timer {
+    font-family: var(--font-mono);
+    font-size: var(--text-timer);
+    line-height: var(--text-timer-lh);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  /* 所有数字默认等宽，避免每秒跳动导致时间盲用户难读。 */
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  /* ---- 半透明浮层（不支持 color-mix 的旧 WebView 回退为不透明纸色） ---- */
+  .surface-float {
+    background-color: var(--bg-surface);
+  }
+
+  @supports (background-color: color-mix(in srgb, var(--bg-surface) 96%, transparent)) {
+    .surface-float {
+      background-color: color-mix(in srgb, var(--bg-surface) 96%, transparent);
+    }
+  }
+
+  .overlay-canvas {
+    background-color: var(--bg-canvas);
+  }
+
+  @supports (background-color: color-mix(in srgb, var(--bg-canvas) 96%, transparent)) {
+    .overlay-canvas {
+      background-color: color-mix(in srgb, var(--bg-canvas) 96%, transparent);
+    }
+  }
+
+  .bar-surface {
+    background-color: var(--bg-surface);
+  }
+
+  @supports (background-color: color-mix(in srgb, var(--bg-surface) 92%, transparent)) {
+    .bar-surface {
+      background-color: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+    }
+  }
+
+  /* ---- 动画 ---- */
+  .anim-capture {
+    animation: rise-fade var(--dur-capture) var(--ease-paper) both;
+  }
+
+  .anim-result {
+    animation: rise-fade var(--dur-result) var(--ease-paper) both;
+  }
+
+  .anim-remedy {
+    animation: rise-fade var(--dur-remedy) ease-out both;
+    --rise-from: 0.5rem;
+  }
+
+  .anim-view {
+    animation: fade-in var(--dur-view) ease-out both;
+  }
+
+  .ring-progress {
+    transition: stroke-dashoffset var(--dur-ring) linear;
+  }
+}
+
+@keyframes rise-fade {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise-from, -0.375rem));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 系统偏好减少动效时兜底：即使组件未使用时长变量，也不播放动画。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+[data-motion="reduce"] *,
+[data-motion="reduce"] *::before,
+[data-motion="reduce"] *::after {
+  animation-duration: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0ms !important;
+}

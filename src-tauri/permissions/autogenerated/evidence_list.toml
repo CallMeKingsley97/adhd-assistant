@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-evidence-list"
+description = "Enables the evidence_list command without any pre-configured scope."
+commands.allow = ["evidence_list"]
+
+[[permission]]
+identifier = "deny-evidence-list"
+description = "Denies the evidence_list command without any pre-configured scope."
+commands.deny = ["evidence_list"]

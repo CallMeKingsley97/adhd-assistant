@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breakdown-apply"
+description = "Enables the breakdown_apply command without any pre-configured scope."
+commands.allow = ["breakdown_apply"]
+
+[[permission]]
+identifier = "deny-breakdown-apply"
+description = "Denies the breakdown_apply command without any pre-configured scope."
+commands.deny = ["breakdown_apply"]

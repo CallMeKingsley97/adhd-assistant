@@ -1,0 +1,316 @@
+{
+  "version": "1.3",
+  "task_id": "TASK-ADHD-ASSISTANT-20261128",
+  "task_slug": "adhd-assistant",
+  "run_mode": "auto",
+  "runtime_mode": "ide",
+  "size_class": "large",
+  "current_stage": "CODE-REVIEW",
+  "last_event": "CODE-REVIEW_interrupted_by_user",
+  "next_target": "code-reviewer",
+  "last_error": null,
+  "workspace_root": "/Users/kingsley/Documents/code/rust/adhd-assistant",
+  "artifacts_dir": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/adhd-assistant",
+  "created_at": "2026-11-28T21:59:23+08:00",
+  "updated_at": "2026-11-29T16:34:36+00:00",
+  "project_config": {
+    "name": "adhd-assistant",
+    "default_branch": "main",
+    "coding_standards": "语言未定；后续如进入编码阶段按对应语言规范加载"
+  },
+  "stages": {
+    "SOLO": {
+      "status": "skipped",
+      "executor": "solo-developer",
+      "description": "size_class=large，SOLO 不适用",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "TASK-01": {
+      "status": "completed",
+      "executor": "main",
+      "description": "需求分析 + superpowers:brainstorming 澄清",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/adhd-assistant/01-requirement/requirement-report.md",
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-11-28T22:27:10+08:00",
+      "completed_at": "2026-11-28T22:27:10+08:00",
+      "self_check": {
+        "brainstorming": "executed (devflow override: artifacts 路径, 无 git, 不调 writing-plans)",
+        "qa_rounds": 8,
+        "user_confirmed": true,
+        "included_excluded_defined": true,
+        "success_criteria_defined": true
+      }
+    },
+    "TASK-02": {
+      "status": "completed",
+      "executor": "architect",
+      "description": "技术方案设计 + 执行计划文档",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/adhd-assistant/02-design/tech-design.md",
+      "artifact_http": null,
+      "execution_plan_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/adhd-assistant/02-design/execution-plan.md",
+      "review_result": "passed",
+      "review_comment": "用户确认方案，批准进入实施",
+      "retry_count": 0,
+      "started_at": "2026-11-28T22:29:55+08:00",
+      "completed_at": "2026-11-28T22:56:00+08:00",
+      "self_check": {
+        "requirement_report_read": true,
+        "research_notes_read": true,
+        "code_investigation": "greenfield，无既有代码（phase0-scan 结论复用）",
+        "sections_required": {
+          "A_product": true,
+          "B_modules": "9 个功能模块（F1-F9）",
+          "C_architecture": true,
+          "D_compliance": true,
+          "E_roadmap": true,
+          "F_risks": true
+        },
+        "execution_plan": {
+          "format": "parallel_tasks YAML",
+          "pt_count": 6,
+          "max_parallel": 6,
+          "whitelist_exclusive": true,
+          "pseudocode_min_lines": 8,
+          "api_docs_pt": "PT-06（Tauri command 契约，36 条命令 + 11 类事件）",
+          "artifact_dirs_scope": "仅 03-code/api-docs.md，未指向 04-e2e/05-knowledge",
+          "no_test_files": true
+        },
+        "passed": true,
+        "main_thread_review": {
+          "placeholder_scan": "pass",
+          "contradiction_fixes": [
+            "命令表表名 plans -> day_plans（与 DDL 对齐）",
+            "事件数 12 -> 11（与实际事件表条数一致）",
+            "前端入口 三入口 -> 四入口（实际为 main/capture/bar/settings）"
+          ],
+          "command_count_verified": 36,
+          "event_count_verified": 11,
+          "error_codes_verified": 15,
+          "reviewed_at": "2026-11-28T23:08:01+08:00"
+        }
+      }
+    },
+    "TASK-03": {
+      "status": "completed",
+      "executor": "developer",
+      "description": "代码实现（并行 spawn sub-developer）",
+      "artifact_path": "artifacts/adhd-assistant/03-code/change-report.md",
+      "artifact_http": null,
+      "parallel_tasks_summary": null,
+      "review_result": "ready_for_review",
+      "review_comment": "CODE-REVIEW 的 12 项 P1 已全部修复（CR-001~CR-012），另修复 CR-013/014/018/021/022/024/025 共 7 项 P2；测试 330 passed",
+      "retry_count": 3,
+      "started_at": "2026-11-29T00:36:26+08:00",
+      "completed_at": "2026-11-29T14:20:00+08:00",
+      "self_check": {
+        "cargo_test": "343 passed / 0 failed / 2 ignored",
+        "cargo_check": "0 error 0 warning",
+        "tsc": "pass",
+        "eslint": "0 error",
+        "vite_build": "pass (4 entries)"
+      }
+    },
+    "CODE-REVIEW": {
+      "status": "in_progress",
+      "executor": "code-reviewer",
+      "description": "代码审查（规范、安全、性能、SQL 等）",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-11-29T16:12:22+00:00",
+      "completed_at": null,
+      "self_check": {
+        "files_reviewed": 42,
+        "whitelist_check": "fail: scripts/gen-icons.py, index.html, postcss.config.js, preview.html",
+        "acceptance_check": "fail: change-report 无 Acceptance 验证结果表；PT-01 #4、PT-04 #2/#5/#6、PT-06 #2/#3 未达成",
+        "api_docs_check": "exists (975 lines) but inconsistent: breakdown_begin/crisis_check/settings defaults/task_steps",
+        "security": "no P0; SQL parameterized, AES-GCM AAD, crisis local-only, export defaults safe",
+        "p0_count": 0,
+        "p1_count": 12,
+        "p2_count": 13
+      }
+    },
+    "TASK-04": {
+      "status": "pending",
+      "executor": "test-engineer",
+      "description": "根据项目现有体系补充并执行必要测试",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "TASK-05": {
+      "status": "pending",
+      "executor": "knowledge-engineer",
+      "description": "知识沉淀",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "PHASE-0": {
+      "status": "completed",
+      "executor": "main",
+      "description": "初始化 + 大小判定",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/adhd-assistant/01-requirement/phase0-scan.md",
+      "started_at": "2026-11-28T21:59:23+08:00",
+      "completed_at": "2026-11-28T21:59:23+08:00",
+      "self_check": {
+        "codebase": "greenfield (empty)",
+        "size_reason": "全新产品、跨客户端+后端+AI能力，需求面广"
+      }
+    }
+  },
+  "decisions": [
+    {
+      "kind": "phase0_size_decision",
+      "stage": "PHASE-0",
+      "size_class": "large",
+      "reason": "greenfield + 跨端产品 + 合规高风险，需求面广",
+      "at": "2026-11-28T22:29:55+08:00"
+    },
+    {
+      "kind": "TASK-02_completed",
+      "stage": "TASK-02",
+      "role": "architect",
+      "at": "2026-11-28T22:56:00+08:00"
+    },
+    {
+      "kind": "manual_gate_paused",
+      "stage": "TASK-02",
+      "at": "2026-11-28T23:09:00+08:00",
+      "detail": "TASK-02_completed 为 manual gate；用户要求仅交付方案"
+    },
+    {
+      "kind": "manual_gate_passed",
+      "stage": "TASK-02",
+      "at": "2026-11-29T00:36:26+08:00",
+      "detail": "用户确认方案并批准执行 execution-plan 全部 6 个 PT"
+    },
+    {
+      "kind": "ui_design_requested",
+      "stage": "TASK-03",
+      "at": "2026-11-29T00:36:26+08:00",
+      "detail": "用户要求并行产出 UI/UX 设计方案（/ui-ux-pro-max），作为 PT-05 的前置输入"
+    },
+    {
+      "kind": "TASK-03_completed",
+      "stage": "TASK-03",
+      "role": "developer",
+      "at": "2026-11-29T11:43:40+08:00",
+      "detail": "6 个 PT 全部完成；补齐 frontend-needs 的 6 项 P0 + 3 项 P1 契约缺口；修复 5 个真实缺陷"
+    },
+    {
+      "kind": "build_acl_configured",
+      "stage": "TASK-03",
+      "at": "2026-11-29T11:43:40+08:00",
+      "detail": "新增 src-tauri/capabilities/{main,capture,bar,settings,global}.json 与 build.rs AppManifest::commands，否则所有 IPC 会被 ACL 拒绝"
+    },
+    {
+      "kind": "CODE-REVIEW_review",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "result": "failed",
+      "at": "2026-11-29T12:19:07+08:00",
+      "detail": "审查 42 个重点文件；P0 0 / P1 12 / P2 13。前置硬门禁 0.1 白名单越界、0.2 Acceptance 完成度均 FAIL；核心 P1 集中在拆细链路契约、计时状态机、Retina 尺寸、同意版本校验、热键生效、AI/全屏未接入、命令数与文档漂移、状态机绕过。打回 developer 修复。报告：03-code/review-report.md"
+    },
+    {
+      "kind": "TASK-03_fix_round",
+      "stage": "TASK-03",
+      "role": "developer",
+      "at": "2026-11-29T14:20:00+08:00",
+      "detail": "修复 CODE-REVIEW 12 项 P1：CR-001 白名单申报与消除（gen-icons.py 移入 src-tauri/、删除 postcss.config.js、preview 移出生产构建、index.html 显式申报）；CR-002 补 Acceptance 验证表（25 PASS/2 PARTIAL/1 WAIVED/0 FAIL）；CR-003~CR-012 全部落地；另修 CR-013/014/018/021/022/024/025。测试 330 passed / 0 failed。"
+    },
+    {
+      "kind": "deviation_recorded",
+      "stage": "TASK-03",
+      "at": "2026-11-29T14:20:00+08:00",
+      "detail": "tauri-specta 未采用（手写 ipc.ts），改由 commands.rs::ipc_ts_command_list_matches_handlers 锁死前后端命令表；未使用依赖已移除。CR-011 按此豁免。"
+    },
+    {
+      "kind": "TASK-03_fix_round",
+      "stage": "TASK-03",
+      "role": "developer",
+      "at": "2026-11-29T18:19:40+08:00",
+      "summary": "第二轮 CODE-REVIEW 修复：CR-026(P0) + CR-027~CR-032 + CR-034~CR-040/CR-042/CR-043；CR-033 需 architect 修订白名单，未闭合",
+      "test_count": 339
+    },
+    {
+      "kind": "whitelist_exception",
+      "stage": "TASK-03",
+      "role": "main",
+      "at": "2026-11-29T20:51:23+08:00",
+      "user_confirmed": true,
+      "issue": "CR-033: execution-plan.md PT-05 白名单写 main.html，实际文件为 index.html；另有 preview.html",
+      "decision": "登记例外，不返工 TASK-02",
+      "rationale": "main.html 是 index.html 的笔误（vite.config.ts 的 main 入口指向 index.html）；preview.html 仅开发期界面走查，已移出生产构建（不进 dist/），不随应用分发",
+      "files_exempted": [
+        "index.html",
+        "preview.html"
+      ]
+    },
+    {
+      "kind": "TASK-03_fix_round",
+      "stage": "TASK-03",
+      "role": "developer",
+      "at": "2026-11-29T20:51:23+08:00",
+      "summary": "第三轮 CODE-REVIEW 修复：CR-044(阻断) + CR-045~CR-052；CR-033 经用户确认登记白名单例外",
+      "test_count": 343
+    },
+    {
+      "kind": "TASK-03_fix_round",
+      "stage": "TASK-03",
+      "role": "developer",
+      "round": 4,
+      "summary": "CR-053(P0) PII 脱敏接线 + PII 回显检查; CR-054 全量步骤; CR-055 同意跨窗口传播; CR-056 暂停语义; CR-057 配额持久化/自然日; CR-058 导出补全; CR-060 Semaphore 排队; CR-059 api-docs; CR-061/064/067/068/069/070 P2",
+      "verification": "cargo test --workspace 351 passed / 0 failed / 2 ignored; cargo check 0 error 0 warning; tsc/lint/vite build pass",
+      "at": "2026-11-29T16:12:22+00:00"
+    },
+    {
+      "kind": "CODE-REVIEW_interrupted",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "reason": "用户主动打断第五轮审查，转入 GitHub 发布任务；恢复时重新派发 code-reviewer 从 CR-072 起续审",
+      "at": "2026-11-29T16:34:36+00:00"
+    }
+  ],
+  "summary": {
+    "status": "not_started",
+    "report_path": null,
+    "completed_at": null
+  },
+  "rules_loaded": {
+    "architect": [
+      "global",
+      "architect",
+      "sql-standard",
+      "lang-golang(未加载：项目主语言为 Rust)"
+    ],
+    "code-reviewer": [
+      "global",
+      "code-review",
+      "sql-standard",
+      "lang-golang(未加载：项目主语言为 Rust)"
+    ]
+  }
+}

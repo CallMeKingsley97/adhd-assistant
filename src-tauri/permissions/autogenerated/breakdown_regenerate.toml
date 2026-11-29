@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breakdown-regenerate"
+description = "Enables the breakdown_regenerate command without any pre-configured scope."
+commands.allow = ["breakdown_regenerate"]
+
+[[permission]]
+identifier = "deny-breakdown-regenerate"
+description = "Denies the breakdown_regenerate command without any pre-configured scope."
+commands.deny = ["breakdown_regenerate"]

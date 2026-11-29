@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breakdown-begin"
+description = "Enables the breakdown_begin command without any pre-configured scope."
+commands.allow = ["breakdown_begin"]
+
+[[permission]]
+identifier = "deny-breakdown-begin"
+description = "Denies the breakdown_begin command without any pre-configured scope."
+commands.deny = ["breakdown_begin"]

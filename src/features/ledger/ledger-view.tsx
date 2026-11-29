@@ -1,0 +1,105 @@
+import { useEffect, useState } from "react";
+
+import { EvidenceCard } from "../../components/evidence-card";
+import { Button } from "../../components/ui/button";
+import { Card } from "../../components/ui/card";
+import { EMPTY_DAY_COPY } from "../../lib/domain";
+import { errorMessage } from "../../lib/errors";
+import type { DayReview, EvidenceEvent } from "../../lib/ipc";
+import { ipc } from "../../lib/ipc";
+import {
+  dateOffsetString,
+  formatDayLabel,
+  localDateString,
+  parseLocalDate,
+  weekdayLabel,
+} from "../../lib/time";
+import { DayReviewCard } from "./day-review";
+
+/** 账本：最近 7 天，每天最多三行记录；不显示比率/连续天数。 */
+export function LedgerView() {
+  const [events, setEvents] = useState<EvidenceEvent[]>([]);
+  const [review, setReview] = useState<DayReview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    const today = localDateString();
+    async function load(): Promise<void> {
+      try {
+        const [list, day] = await Promise.all([
+          ipc.evidenceList({ from: dateOffsetString(-6), to: today }),
+          ipc.reviewDay(today),
+        ]);
+        if (!alive) return;
+        setEvents(list);
+        setReview(day);
+        setError(null);
+      } catch (caught) {
+        if (alive) setError(errorMessage(caught));
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      alive = false;
+    };
+  }, [reloadKey]);
+
+  if (loading) {
+    return <p className="t-body py-10 text-center text-ink-2">正在翻这几天的记录…</p>;
+  }
+
+  const today = localDateString();
+  const days = Array.from({ length: 7 }, (_, index) => dateOffsetString(-(6 - index)));
+
+  return (
+    <div className="mx-auto flex w-full max-w-[42rem] flex-col gap-3">
+      <div>
+        <h1 className="t-h1 text-ink">账本</h1>
+        <p className="t-caption mt-0.5 text-ink-3">最近 7 天</p>
+      </div>
+
+      {error ? (
+        <Card className="flex items-center justify-between gap-3 p-4">
+          <p className="t-caption text-ink">{error}</p>
+          <Button variant="secondary" size="sm" onClick={() => setReloadKey((key) => key + 1)}>
+            重试
+          </Button>
+        </Card>
+      ) : null}
+
+      {days.map((day) => {
+        const dayEvents = events
+          .filter((event) => localDateString(new Date(event.at)) === day)
+          .slice(0, 3);
+        return (
+          <Card key={day} className="p-4">
+            <div className="flex items-baseline justify-between">
+              <div className="flex items-baseline gap-2">
+                <p className="t-body-strong text-ink">{formatDayLabel(day)}</p>
+                <span className="t-micro text-ink-3">{weekdayLabel(parseLocalDate(day))}</span>
+              </div>
+            </div>
+            <div className="mt-1">
+              {dayEvents.length > 0 ? (
+                dayEvents.map((event) => (
+                  <EvidenceCard key={event.id} event={event} variant="row" />
+                ))
+              ) : (
+                <p className="t-caption py-2 text-ink-3">
+                  {day === today ? EMPTY_DAY_COPY : "这天没有记录。"}
+                </p>
+              )}
+            </div>
+          </Card>
+        );
+      })}
+
+      {review ? <DayReviewCard review={review} /> : null}
+    </div>
+  );
+}

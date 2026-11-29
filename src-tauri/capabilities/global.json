@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "global",
+  "description": "进程级插件能力：热键、自启、通知、单实例。不授予任何 WebView 窗口。",
+  "windows": [],
+  "permissions": [
+    "global-shortcut:default",
+    "autostart:default",
+    "notification:default"
+  ]
+}

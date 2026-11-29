@@ -1,0 +1,278 @@
+import { CircleHelp, Pause, Play, Square } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+
+import { RingTimer } from "../../components/ring-timer";
+import { Button } from "../../components/ui/button";
+import { Dialog, DialogContent } from "../../components/ui/dialog";
+import { Textarea } from "../../components/ui/input";
+import { FINISH_OPTIONS, LOW_ENERGY_ENOUGH_COPY } from "../../lib/domain";
+import { errorMessage } from "../../lib/errors";
+import type { FinishOutcome, Task } from "../../lib/ipc";
+import { formatEndTime, formatOvertime, formatRemaining, parseTs } from "../../lib/time";
+import { cn } from "../../components/ui/cn";
+import { useSessionStore } from "../../store/session.store";
+import { useTasksStore } from "../../store/tasks.store";
+import { useUiStore } from "../../store/ui.store";
+
+export interface TimerViewProps {
+  onOpenBlocker: (task: Task) => void;
+}
+
+/**
+ * 计时器：绝对结束时间 + 收缩环，超时只变灰蓝。
+ * 无催促文案、无失败状态；结束方式只有“记下来”。
+ */
+export function TimerView({ onOpenBlocker }: TimerViewProps) {
+  const session = useSessionStore((state) => state.session);
+  const tick = useSessionStore((state) => state.tick);
+  const pause = useSessionStore((state) => state.pause);
+  const resume = useSessionStore((state) => state.resume);
+  const extend = useSessionStore((state) => state.extend);
+  const finish = useSessionStore((state) => state.finish);
+  const tasks = useTasksStore((state) => state.tasks);
+  const [finishOpen, setFinishOpen] = useState(false);
+  const [finishKind, setFinishKind] = useState<FinishOutcome["kind"] | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [countdown, setCountdown] = useState(3);
+
+  const state = tick?.state ?? session?.state ?? "starting";
+  const remaining = tick?.remainingSec ?? Math.max(0, (session?.plannedSec ?? 0) - (session?.actualSec ?? 0));
+  const overtime = tick?.overtimeSec ?? 0;
+  const task = session ? tasks.find((item) => item.id === session.taskId) ?? null : null;
+  const step = session?.stepId
+    ? task?.steps?.find((candidate) => candidate.id === session.stepId) ?? null
+    : null;
+
+  const announcement = useMemo(() => {
+    if (state === "starting") return "";
+    if (state === "overtime") return `已超时 ${Math.max(1, Math.floor(overtime / 60))} 分钟`;
+    if (state === "paused") return `已暂停，还剩 ${Math.max(1, Math.ceil(remaining / 60))} 分钟`;
+    return `还剩 ${Math.max(1, Math.ceil(remaining / 60))} 分钟`;
+  }, [state, remaining, overtime]);
+
+  useEffect(() => {
+    if (!session || session.state !== "starting") return undefined;
+    const startedAt = parseTs(session.startedAt);
+    const update = (): void => {
+      setCountdown(Math.max(0, 3 - Math.floor((Date.now() - startedAt) / 1000)));
+    };
+    update();
+    const timer = window.setInterval(update, 200);
+    return () => window.clearInterval(timer);
+  }, [session]);
+
+  if (!session) return null;
+
+  const end = formatEndTime(session.startedAt, session.plannedSec);
+  const isOvertime = state === "overtime";
+  const display = isOvertime ? formatOvertime(overtime) : formatRemaining(remaining);
+
+  async function run(action: () => Promise<void>): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      await action();
+    } catch (caught) {
+      setActionError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmFinish(): Promise<void> {
+    if (!finishKind) return;
+    setBusy(true);
+    try {
+      await finish({ kind: finishKind, note: note.trim() || null });
+      setFinishOpen(false);
+      useUiStore.getState().showToast("记下了。");
+    } catch (caught) {
+      useUiStore.getState().showToast(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-[42rem] flex-1 flex-col items-center justify-center gap-5 py-6">
+      <div className="text-center">
+        <p className="t-caption text-ink-3">正在做</p>
+        <h1 className="t-h1 mt-1 text-ink">{task?.title ?? "这一小步"}</h1>
+        {step ? <p className="t-caption mt-1 text-ink-2">{step.action}</p> : null}
+      </div>
+
+      <div className="relative">
+        <RingTimer
+          remainingSec={isOvertime ? 0 : remaining}
+          plannedSec={session.plannedSec}
+          state={state}
+          size={236}
+          strokeWidth={10}
+        />
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          {state === "starting" ? (
+            <>
+              <span className="t-timer text-ink">{Math.max(1, countdown)}</span>
+              <span className="t-caption mt-1 text-ink-2">准备开始</span>
+            </>
+          ) : (
+            <>
+              <span
+                className={cn("t-timer", isOvertime ? "text-overtime" : "text-ink")}
+                aria-hidden
+              >
+                {display}
+              </span>
+              <span className="t-caption mt-1 text-ink-2">
+                {state === "paused" ? "已暂停" : isOvertime ? "已超时" : "还剩"}
+              </span>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="min-h-6 text-center">
+        {state === "starting" ? (
+          <p className="t-caption text-ink-3">3 秒内可以取消，不会记录。</p>
+        ) : state === "paused" ? (
+          <p className="t-caption text-ink-3">已暂停，结束时间会顺延。</p>
+        ) : isOvertime ? (
+          <p className="t-caption text-overtime">时间到了，停下来也可以。</p>
+        ) : (
+          <p className="num t-caption text-ink-2">
+            预计 {end.time} 结束{end.crossesDay ? "（次日）" : ""}
+          </p>
+        )}
+      </div>
+
+      <p aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+
+      {state === "starting" ? (
+        <Button
+          variant="secondary"
+          onClick={() =>
+            void run(async () => {
+              await finish({ kind: "stopped_here" });
+            })
+          }
+          disabled={busy}
+        >
+          取消
+        </Button>
+      ) : null}
+
+      {state === "running" ? (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button
+            variant="primary"
+            className="min-w-40"
+            disabled={busy}
+            onClick={() => void run(pause)}
+          >
+            <Pause size={16} aria-hidden />
+            暂停
+          </Button>
+          <Button variant="secondary" disabled={busy} onClick={() => setFinishOpen(true)}>
+            <Square size={14} aria-hidden />
+            提前结束
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={busy || !task}
+            onClick={() => {
+              if (task) onOpenBlocker(task);
+            }}
+          >
+            <CircleHelp size={15} aria-hidden />
+            我卡住了
+          </Button>
+        </div>
+      ) : null}
+
+      {state === "paused" ? (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button variant="primary" className="min-w-40" disabled={busy} onClick={() => void run(resume)}>
+            <Play size={16} aria-hidden />
+            继续
+          </Button>
+          <Button variant="secondary" disabled={busy} onClick={() => setFinishOpen(true)}>
+            结束这一小步
+          </Button>
+        </div>
+      ) : null}
+
+      {isOvertime ? (
+        <div className="flex flex-col items-center gap-3">
+          <Button variant="primary" className="min-w-48" disabled={busy} onClick={() => setFinishOpen(true)}>
+            结束这一小步
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" disabled={busy} onClick={() => void run(() => extend(5))}>
+              再 5 分钟
+            </Button>
+            <Button variant="secondary" disabled={busy} onClick={() => void run(() => extend(10))}>
+              再 10 分钟
+            </Button>
+          </div>
+          <p className="t-micro text-ink-3">{LOW_ENERGY_ENOUGH_COPY}</p>
+        </div>
+      ) : null}
+
+      {actionError ? (
+        <p role="alert" className="t-caption text-ink">
+          {actionError}
+        </p>
+      ) : null}
+
+      <Dialog open={finishOpen} onOpenChange={setFinishOpen}>
+        <DialogContent label="这一步停在哪里？" description="只记录事实，不评价做得好不好。">
+          <div className="space-y-2">
+            {FINISH_OPTIONS.map((option) => {
+              const active = finishKind === option.kind;
+              return (
+                <button
+                  key={option.kind}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFinishKind(option.kind)}
+                  className={cn(
+                    "flex min-h-14 w-full flex-col items-start justify-center rounded-control border px-4 py-2 text-left transition-colors",
+                    "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]",
+                    active ? "border-ink bg-sunken" : "border-line bg-surface hover:bg-sunken",
+                  )}
+                >
+                  <span className="t-body-strong text-ink">{option.label}</span>
+                  <span className="t-caption text-ink-2">{option.hint}</span>
+                </button>
+              );
+            })}
+          </div>
+          <Textarea
+            className="mt-3"
+            value={note}
+            aria-label="留一句记录（可选）"
+            placeholder="留一句就好（可选）"
+            onChange={(event) => setNote(event.target.value)}
+          />
+          <div className="mt-4 flex items-center justify-end gap-2">
+            <Button variant="ghost" onClick={() => setFinishOpen(false)} disabled={busy}>
+              先不记
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!finishKind || busy}
+              onClick={() => void confirmFinish()}
+            >
+              记下这一笔
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

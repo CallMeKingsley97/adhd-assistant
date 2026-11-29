@@ -1,0 +1,38 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Tauri
+/src-tauri/target
+/src-tauri/gen/
+
+# 构建产物
+*.app
+*.dmg
+*.msi
+*.exe
+
+# 数据与日志（本地运行时产物）
+artifacts/**/db.sqlite3*
+artifacts/**/logs/
+artifacts/**/draft.json
+
+# IDE / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# 临时
+*.log
+*.tmp
+.cache/
+
+# 工具缓存（CodeGraph / MCP 索引，不属于产品代码）
+.codegraph/

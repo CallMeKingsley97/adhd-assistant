@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-blocker-apply"
+description = "Enables the blocker_apply command without any pre-configured scope."
+commands.allow = ["blocker_apply"]
+
+[[permission]]
+identifier = "deny-blocker-apply"
+description = "Denies the blocker_apply command without any pre-configured scope."
+commands.deny = ["blocker_apply"]

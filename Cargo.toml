@@ -1,0 +1,63 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/adhd-domain",
+    "crates/adhd-store",
+    "crates/adhd-intelligence",
+    "crates/adhd-shell",
+    "src-tauri",
+]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+authors = ["ADHD Rescue"]
+
+[workspace.dependencies]
+# --- 序列化 ---
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v7", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+# --- 错误 ---
+thiserror = "2"
+anyhow = "1"
+# --- 存储 ---
+rusqlite = { version = "0.32", features = ["bundled"] }
+# --- 加密 ---
+aes-gcm = "0.10"
+sha2 = "0.10"
+keyring = "3"
+# --- 异步 ---
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+# --- 网络 ---
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls"], default-features = false }
+# --- 校验 ---
+jsonschema = "0.26"
+# --- 日志 ---
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+# --- Tauri ---
+tauri = { version = "2", features = [] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-clipboard-manager = "2"
+# 注：技术方案 3.3.4 原计划用 tauri-specta 生成 src/lib/ipc.ts。实际实现为手写，
+# 契约一致性由 src-tauri/src/commands.rs 的 `ipc_ts_command_list_matches_handlers`
+# 与各路由的类型测试锁定（见 03-code/change-report.md 的偏差说明）。
+# 未使用的 tauri-specta/specta 依赖已移除，避免「声明了却不生效」的误导。
+# --- 前端构建 ---
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

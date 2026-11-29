@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adhd-rescue.app/schema/intervention_v1.json",
+  "title": "InterventionV1",
+  "description": "卡点解药输出契约。解药动作与时长由规则引擎决定，AI 仅可改写 action/rationale 措辞。",
+  "type": "object",
+  "required": ["blocker", "action", "rationale", "est_min"],
+  "additionalProperties": false,
+  "properties": {
+    "blocker": { "enum": ["too_big", "too_vague", "too_afraid", "no_energy"] },
+    "action": { "type": "string", "minLength": 2, "maxLength": 20 },
+    "rationale": { "type": "string", "minLength": 2, "maxLength": 40 },
+    "est_min": { "enum": [1, 2, 5, 10, 15, 25, 45, 60] },
+    "session_template": { "type": ["integer", "null"], "minimum": 60, "maximum": 21600 },
+    "alternatives": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["action", "est_min"],
+        "additionalProperties": false,
+        "properties": {
+          "action": { "type": "string", "minLength": 2, "maxLength": 20 },
+          "est_min": { "enum": [1, 2, 5, 10, 15, 25, 45, 60] }
+        }
+      }
+    }
+  }
+}

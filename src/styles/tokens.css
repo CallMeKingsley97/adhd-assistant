@@ -1,0 +1,157 @@
+/* ============================================================
+ * 暮光纸墨（Dusk Paper）设计令牌
+ * 唯一视觉基线：artifacts/adhd-assistant/02-design/ui-design-system.md
+ * 颜色只允许出现在本文件；组件层一律引用变量或 Tailwind 映射。
+ * ============================================================ */
+
+:root {
+  color-scheme: light;
+
+  /* ---- 颜色 · 亮色（默认） ---- */
+  --bg-canvas: #faf8f5;
+  --bg-surface: #ffffff;
+  --bg-sunken: #f2eee8;
+  --border: #e3ded6;
+  --border-strong: #cdc5ba;
+  --ink: #1c1b19;
+  --ink-secondary: #5a554e;
+  --ink-tertiary: #8a8378;
+  --action: #b5502e;
+  --action-hover: #9c4425;
+  --action-soft: #f7e9e3;
+  --time: #0f6d7a;
+  --time-soft: #e4f1f2;
+  --evidence: #4a7c59;
+  --overtime: #5b6b7b;
+  --focus-ring: #2f6f8f;
+
+  /* 主按钮文字：亮色用白（--bg-surface），暗色用深墨（--bg-canvas）。 */
+  --action-fg: var(--bg-surface);
+
+  /* ---- 字体 ---- */
+  --font-sans: "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", -apple-system,
+    "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", ui-monospace, "Menlo", monospace;
+
+  /* ---- 字号 / 行高（全部 rem，随 html font-size 缩放） ---- */
+  --text-display: 1.875rem;
+  --text-display-lh: 2.5rem;
+  --text-h1: 1.375rem;
+  --text-h1-lh: 2rem;
+  --text-h2: 1.125rem;
+  --text-h2-lh: 1.75rem;
+  --text-body: 0.9375rem;
+  --text-body-lh: 1.625rem;
+  --text-body-strong: 0.9375rem;
+  --text-body-strong-lh: 1.625rem;
+  --text-caption: 0.8125rem;
+  --text-caption-lh: 1.375rem;
+  --text-micro: 0.6875rem;
+  --text-micro-lh: 1rem;
+  --text-timer: 2.5rem;
+  --text-timer-lh: 2.75rem;
+
+  /* ---- 间距 ---- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-16: 4rem;
+
+  /* ---- 圆角 ---- */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-pill: 999px;
+
+  /* ---- 阴影（只用于浮窗） ---- */
+  --shadow-float: 0 8px 28px rgba(28, 27, 25, 0.16), 0 1px 2px rgba(28, 27, 25, 0.08);
+
+  /* ---- 层级 ---- */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-overlay: 20;
+  --z-modal: 30;
+  --z-toast: 40;
+
+  /* ---- 动效 ---- */
+  --dur-capture: 140ms;
+  --dur-result: 160ms;
+  --dur-view: 180ms;
+  --dur-remedy: 200ms;
+  --dur-ring: 1000ms;
+  --ease-paper: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* ---- 字号缩放（由设置写入 html 内联变量） ---- */
+  --scale: 1;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #171614;
+  --bg-surface: #201e1b;
+  --bg-sunken: #100f0e;
+  --border: #35312b;
+  --border-strong: #4a443b;
+  --ink: #ede9e3;
+  --ink-secondary: #a8a197;
+  --ink-tertiary: #7a736a;
+  --action: #e08a5c;
+  --action-hover: #eda277;
+  --action-soft: #33231c;
+  --time: #52b8c4;
+  --time-soft: #1a2a2c;
+  --evidence: #7fae8c;
+  --overtime: #8fa3b5;
+  --focus-ring: #5fa8c7;
+  --action-fg: var(--bg-canvas);
+}
+
+/* 高对比：次要文字抬到主墨，分隔线抬到强边界。 */
+[data-contrast="high"] {
+  --ink-secondary: var(--ink);
+  --ink-tertiary: var(--ink-secondary);
+  --border: var(--border-strong);
+}
+
+/* 色弱：状态从不只靠色相表达（组件同时给出文字/图标），并加强边界可见度。 */
+[data-cvd="true"] {
+  --border-strong: var(--ink-tertiary);
+}
+
+/* 减少动效：系统偏好或应用内开关任一开启，全部时长归零。 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-capture: 0ms;
+    --dur-result: 0ms;
+    --dur-view: 0ms;
+    --dur-remedy: 0ms;
+    --dur-ring: 0ms;
+  }
+}
+
+[data-motion="reduce"] {
+  --dur-capture: 0ms;
+  --dur-result: 0ms;
+  --dur-view: 0ms;
+  --dur-remedy: 0ms;
+  --dur-ring: 0ms;
+}
+
+/*
+ * 应用内显式选「完整动效」时覆盖系统偏好：这一档的意义就在于「我知道系统设了
+ * 减少动效，但这个应用我想要动效」。没有这段，设置页里的「完整」就是个死选项。
+ *
+ * 只恢复过渡类时长（与文件开头的设计值一致）；`--dur-ring` 是 1Hz 计时环的
+ * 节奏，属于功能而非装饰，不在这里覆盖。
+ */
+[data-motion="full"] {
+  --dur-capture: 140ms;
+  --dur-result: 160ms;
+  --dur-view: 180ms;
+  --dur-remedy: 200ms;
+}

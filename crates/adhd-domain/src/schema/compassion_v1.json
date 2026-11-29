@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adhd-rescue.app/schema/compassion_v1.json",
+  "title": "CompassionV1",
+  "description": "自我关怀话术输出契约。必须命中 4 条结构中的至少 3 条，且不得含空洞赞美词。",
+  "type": "object",
+  "required": ["structure_tags", "text"],
+  "additionalProperties": false,
+  "properties": {
+    "structure_tags": {
+      "type": "array",
+      "items": {
+        "enum": ["fact", "common_humanity", "not_worse", "optional_next_step", "third_person"]
+      },
+      "minItems": 3,
+      "maxItems": 5,
+      "uniqueItems": true
+    },
+    "text": { "type": "string", "minLength": 4, "maxLength": 120 }
+  }
+}

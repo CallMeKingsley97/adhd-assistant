@@ -1,0 +1,613 @@
+//! sessions 仓储 + `finish` 单事务。
+//!
+//! `finish` 是产品里最关键的写路径（技术方案 3.3.2、execution-plan PT-02 #6）：
+//! 一次事务内写 `sessions`（状态置 finished + 结束原因 + 实际时长）、
+//! 追加一条 `evidence`（证据账本正向事件）、刷新 `tasks.updated_at`。
+//! 事务内**禁止**任何网络/AI 调用；超时预算 5s（由 `DbClient` 保证）。
+//! 任一步失败必须整体回滚，不允许出现「会话已结束但账本没记」的半写状态。
+
+use adhd_domain::ids::{EvidenceId, SessionId, StepId, TaskId};
+use adhd_domain::session::{EndReason, Session, SessionEvent, SessionState};
+use adhd_domain::task::TaskStatus;
+use adhd_domain::evidence::EvidenceKind;
+use adhd_domain::Timestamp;
+use rusqlite::{params, Connection, OptionalExtension};
+
+use super::OptionalStore;
+use std::str::FromStr;
+
+use super::{opt_text, opt_ts, u32_col};
+use crate::codec;
+use crate::error::StoreError;
+
+const COLUMNS: &str = "id, task_id, step_id, planned_sec, started_at, ended_at, actual_sec, \
+                       state, ended_reason, continue_of, created_at, updated_at";
+
+fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
+    Ok(Session {
+        id: SessionId::from_str(&row.get::<_, String>(0)?)
+            .map_err(|e| StoreError::Corrupt(format!("bad session id: {e}")))?,
+        task_id: TaskId::from_str(&row.get::<_, String>(1)?)
+            .map_err(|e| StoreError::Corrupt(format!("bad task id: {e}")))?,
+        step_id: opt_text(row, 2)?
+            .map(|s| StepId::from_str(&s))
+            .transpose()
+            .map_err(|e| StoreError::Corrupt(format!("bad step id: {e}")))?,
+        planned_sec: u32_col(row, 3)?,
+        started_at: super::ts(row, 4)?,
+        ended_at: opt_ts(row, 5)?,
+        actual_sec: u32_col(row, 6)?,
+        state: codec::session_state::from_str(&row.get::<_, String>(7)?)?,
+        ended_reason: opt_text(row, 8)?
+            .map(|s| codec::end_reason::from_str(&s))
+            .transpose()?,
+        continue_of: opt_text(row, 9)?
+            .map(|s| SessionId::from_str(&s))
+            .transpose()
+            .map_err(|e| StoreError::Corrupt(format!("bad continue_of: {e}")))?,
+        created_at: super::ts(row, 10)?,
+        updated_at: super::ts(row, 11)?,
+    })
+}
+
+/// 新建会话入参。
+pub struct NewSession {
+    pub id: SessionId,
+    pub task_id: TaskId,
+    pub step_id: Option<StepId>,
+    pub planned_sec: u32,
+    pub started_at: Timestamp,
+    pub continue_of: Option<SessionId>,
+}
+
+impl NewSession {
+    fn validate(&self) -> Result<(), StoreError> {
+        if !(Session::MIN_PLANNED_SEC..=Session::MAX_PLANNED_SEC).contains(&self.planned_sec) {
+            return Err(StoreError::Invalid(format!(
+                "planned_sec must be {}..={}",
+                Session::MIN_PLANNED_SEC,
+                Session::MAX_PLANNED_SEC
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// 读取单个会话。
+pub fn get(conn: &Connection, id: SessionId) -> Result<Session, StoreError> {
+    let sql = format!("SELECT {COLUMNS} FROM sessions WHERE id = ?1");
+    conn.query_row_and_then(&sql, params![id.to_string()], row_to_session)
+        .optional_row()?
+        .ok_or_else(|| StoreError::NotFound(format!("session {id}")))
+}
+
+/// 当前进行中的会话（`state <> 'finished'`，走部分索引 `idx_sessions_state`）。
+pub fn active(conn: &Connection) -> Result<Option<Session>, StoreError> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM sessions WHERE state <> 'finished' \
+         ORDER BY started_at DESC LIMIT 1"
+    );
+    conn.query_row_and_then(&sql, [], row_to_session).optional_row()
+}
+
+/// 列出全部会话（**仅供数据导出**，按开始时间倒序）。
+pub fn list_all(conn: &Connection) -> Result<Vec<Session>, StoreError> {
+    let sql = format!("SELECT {COLUMNS} FROM sessions ORDER BY started_at DESC");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_and_then([], row_to_session)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// 最近 N 条会话（按开始时间倒序，`limit <= 200`）。
+pub fn recent(conn: &Connection, limit: u32) -> Result<Vec<Session>, StoreError> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM sessions ORDER BY started_at DESC LIMIT ?1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_and_then(params![super::limit_value(Some(limit))], row_to_session)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// 启动会话：若已有进行中的会话返回 E003（附二选一提示），否则插入。
+pub fn start_in_tx(tx: &rusqlite::Transaction<'_>, new: &NewSession, now: Timestamp) -> Result<Session, StoreError> {
+    new.validate()?;
+
+    let task_status: String = tx
+        .query_row(
+            "SELECT status FROM tasks WHERE id = ?1",
+            params![new.task_id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::NotFound(format!("task {}", new.task_id)))?;
+    if task_status == TaskStatus::Archived.as_str() || task_status == TaskStatus::Done.as_str() {
+        return Err(StoreError::Conflict(
+            "task is already finished or archived".into(),
+        ));
+    }
+
+    // 状态机只在 domain 实现：开始计时等价于 `Ready|Scheduled → Active`。
+    // `Captured`（只说了一句、还没确认步骤）先推进到 `Ready`——用户点了
+    // 「开始做」本身就是对「可以开始了」的确认，不该因为没先点确认而报错。
+    let current = codec::task_status::from_str(&task_status)?;
+    let mut status = current;
+    if status == TaskStatus::Captured {
+        status = status.transition_to(TaskStatus::Ready)?;
+    }
+    let status = status.transition_to(TaskStatus::Active)?;
+
+    if let Some(existing) = active(tx)? {
+        return Err(StoreError::Conflict(format!(
+            "session {} is still active; resume or finish it first",
+            existing.id
+        )));
+    }
+    if let Some(step_id) = new.step_id {
+        let belongs: i64 = tx.query_row(
+            "SELECT count(1) FROM steps WHERE id = ?1 AND task_id = ?2",
+            params![step_id.to_string(), new.task_id.to_string()],
+            |r| r.get(0),
+        )?;
+        if belongs == 0 {
+            return Err(StoreError::NotFound(format!("step {step_id} of task {}", new.task_id)));
+        }
+    }
+
+    let created = codec::fmt_ts(&now);
+    tx.execute(
+        "INSERT INTO sessions (
+            id, task_id, step_id, planned_sec, started_at, actual_sec, state,
+            continue_of, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, 0, 'starting', ?6, ?7, ?7)",
+        params![
+            new.id.to_string(),
+            new.task_id.to_string(),
+            new.step_id.map(|s| s.to_string()),
+            i64::from(new.planned_sec),
+            codec::fmt_ts(&new.started_at),
+            new.continue_of.map(|s| s.to_string()),
+            created,
+        ],
+    )?;
+    // Starting → Running 由调度器 3 秒后推进；这里只落 starting。
+    tx.execute(
+        "UPDATE tasks SET status = ?3, updated_at = ?2 WHERE id = ?1",
+        params![new.task_id.to_string(), created, status.as_str()],
+    )?;
+    get(tx, new.id)
+}
+
+/// 应用一次会话事件（pause / resume / time_up 等）。
+///
+/// 时长语义：
+/// - `actual_sec` 只累计**真正在跑**的区间；
+/// - 暂停时把已用量固化；
+/// - 继续时把 `started_at` 重置为恢复时刻，整段暂停不计入；
+/// - `Start` / `TimeUp` 只迁移状态，不覆盖累计值（否则会和墙钟差重复计数）。
+pub fn apply_event_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: SessionId,
+    event: SessionEvent,
+    actual_sec: u32,
+    now: Timestamp,
+) -> Result<Session, StoreError> {
+    let mut session = get(tx, id)?;
+    let previous = session.state;
+    session.apply(event)?;
+
+    let resuming = previous == SessionState::Paused && event == SessionEvent::Resume;
+    let freezes_time = event == SessionEvent::Pause || resuming;
+    if freezes_time {
+        session.actual_sec = actual_sec;
+    }
+
+    let updated = codec::fmt_ts(&now);
+    if resuming {
+        tx.execute(
+            "UPDATE sessions SET state = ?2, actual_sec = ?3, started_at = ?4, updated_at = ?4 \
+             WHERE id = ?1",
+            params![
+                id.to_string(),
+                codec::session_state::to_str(session.state),
+                i64::from(session.actual_sec),
+                updated,
+            ],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE sessions SET state = ?2, actual_sec = ?3, updated_at = ?4 WHERE id = ?1",
+            params![
+                id.to_string(),
+                codec::session_state::to_str(session.state),
+                i64::from(session.actual_sec),
+                updated,
+            ],
+        )?;
+    }
+    get(tx, id)
+}
+
+/// 续期（+5/+10 分钟，仅允许 5 或 10）。
+pub fn extend_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: SessionId,
+    add_min: u16,
+    now: Timestamp,
+) -> Result<Session, StoreError> {
+    if add_min != 5 && add_min != 10 {
+        return Err(StoreError::Invalid("extend must be 5 or 10 minutes".into()));
+    }
+    let session = get(tx, id)?;
+    if session.state == SessionState::Finished {
+        return Err(StoreError::Conflict("session already finished".into()));
+    }
+    let planned = (session.planned_sec + u32::from(add_min) * 60).min(Session::MAX_PLANNED_SEC);
+    tx.execute(
+        "UPDATE sessions SET planned_sec = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id.to_string(), i64::from(planned), codec::fmt_ts(&now)],
+    )?;
+    get(tx, id)
+}
+
+/// `finish` 的入参。
+pub struct FinishSession {
+    pub session_id: SessionId,
+    pub reason: EndReason,
+    pub actual_sec: u32,
+    /// 证据账本事件 ID（由调用方生成，保证可追溯）。
+    pub evidence_id: EvidenceId,
+    /// 账本事件类型；`None` 时按结束原因推导。
+    pub evidence_kind: Option<EvidenceKind>,
+    /// 敏感备注（L3，写入前加密）。
+    pub note: Option<String>,
+}
+
+/// 结束原因 → 账本事件类型（产品规则：所有结束都计入正向事件）。
+pub fn evidence_kind_for(reason: EndReason) -> EvidenceKind {
+    match reason {
+        EndReason::Completed => EvidenceKind::SessionCompleted,
+        EndReason::UserStop | EndReason::Switch => EvidenceKind::PartialProgress,
+        EndReason::TimeUp => EvidenceKind::StoppedHere,
+    }
+}
+
+/// 单事务收尾：sessions + evidence + tasks.updated_at。
+///
+/// 幂等：对已 finished 的会话重复调用直接返回当前状态，不重复写账本。
+pub fn finish_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    req: &FinishSession,
+    crypto: &crate::crypto::Crypto,
+    now: Timestamp,
+) -> Result<Session, StoreError> {
+    let mut session = get(tx, req.session_id)?;
+    if session.state == SessionState::Finished {
+        return Ok(session);
+    }
+
+    session.actual_sec = req.actual_sec;
+    session.ended_reason = Some(req.reason);
+    session.apply(SessionEvent::Finish)?;
+    let updated = codec::fmt_ts(&now);
+    let ended = session
+        .ended_at
+        .map(|t| codec::fmt_ts(&t))
+        .unwrap_or_else(|| updated.clone());
+
+    tx.execute(
+        "UPDATE sessions SET state = 'finished', ended_reason = ?2, actual_sec = ?3, \
+         ended_at = ?4, updated_at = ?5 WHERE id = ?1",
+        params![
+            req.session_id.to_string(),
+            codec::end_reason::to_str(req.reason),
+            i64::from(req.actual_sec),
+            ended,
+            updated,
+        ],
+    )?;
+
+    let kind = req.evidence_kind.unwrap_or_else(|| evidence_kind_for(req.reason));
+    let note_enc = match &req.note {
+        Some(note) => Some(crypto.encrypt_str(
+            note,
+            &crate::crypto::aad("evidence", "note_enc", &req.evidence_id.to_string()),
+        )?),
+        None => None,
+    };
+    let minutes = (req.actual_sec / 60).min(1440) as i64;
+    tx.execute(
+        "INSERT INTO evidence (
+            id, kind, task_id, session_id, minutes, note_enc, occurred_at, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7)",
+        params![
+            req.evidence_id.to_string(),
+            codec::evidence_kind::to_str(kind),
+            session.task_id.to_string(),
+            req.session_id.to_string(),
+            minutes,
+            note_enc,
+            updated,
+        ],
+    )?;
+
+    tx.execute(
+        "UPDATE tasks SET status = 'ready', updated_at = ?2 WHERE id = ?1",
+        params![session.task_id.to_string(), updated],
+    )?;
+
+    get(tx, req.session_id)
+}
+
+/// 仅用于测试：读取会话的原始行字段（验证落盘状态）。
+pub fn raw_state(conn: &Connection, id: SessionId) -> Result<(String, Option<String>, i64), StoreError> {
+    let row = conn.query_row(
+        "SELECT state, ended_reason, actual_sec FROM sessions WHERE id = ?1",
+        params![id.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    Ok(row)
+}
+
+/// 校验错误 → 错误码便捷断言用。
+#[cfg(test)]
+pub(crate) fn assert_code(err: &StoreError, expected: adhd_domain::error::ErrorCode) {
+    assert_eq!(err.code(), expected, "unexpected error: {err}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use adhd_domain::error::ErrorCode;
+    use crate::test_support::fixture;
+
+    fn new_session(task: TaskId) -> NewSession {
+        NewSession {
+            id: SessionId::new(),
+            task_id: task,
+            step_id: None,
+            planned_sec: 600,
+            started_at: adhd_domain::now(),
+            continue_of: None,
+        }
+    }
+
+    fn seed_task(db: &crate::actor::DbClient) -> TaskId {
+        let task = TaskId::new();
+        db.write_tx(move |tx| {
+            tx.execute(
+                "INSERT INTO tasks (id,title,status,source,locale,created_at,updated_at)
+                 VALUES (?1,'写周报','ready','manual','zh-CN','2026-11-29T00:00:00Z','2026-11-29T00:00:00Z')",
+                params![task.to_string()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        task
+    }
+
+    #[test]
+    fn start_rejects_second_active_session_with_e003() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let first = new_session(task);
+        db.write_tx(move |tx| start_in_tx(tx, &first, adhd_domain::now()).map(|_| ()))
+            .unwrap();
+
+        let second = new_session(task);
+        let err = db
+            .write_tx(move |tx| start_in_tx(tx, &second, adhd_domain::now()).map(|_| ()))
+            .unwrap_err();
+        assert_code(&err, ErrorCode::E003);
+    }
+
+    #[test]
+    fn start_marks_task_active() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let s = new_session(task);
+        db.write_tx(move |tx| start_in_tx(tx, &s, adhd_domain::now()).map(|_| ()))
+            .unwrap();
+        let status: String = db
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT status FROM tasks WHERE id = ?1",
+                    params![task.to_string()],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(status, "active");
+    }
+
+    #[test]
+    fn finish_writes_session_evidence_and_task_in_one_transaction() {
+        let f = fixture();
+        let db = f.db();
+        let crypto = f.crypto();
+        let task = seed_task(&db);
+        let s = new_session(task);
+        let sid = s.id;
+        db.write_tx(move |tx| start_in_tx(tx, &s, adhd_domain::now()).map(|_| ()))
+            .unwrap();
+
+        let req = FinishSession {
+            session_id: sid,
+            reason: EndReason::Completed,
+            actual_sec: 540,
+            evidence_id: EvidenceId::new(),
+            evidence_kind: None,
+            note: Some("写完了初稿".into()),
+        };
+        let finished = db
+            .write_tx_ret({
+                let crypto = crypto.clone();
+                move |tx| finish_in_tx(tx, &req, &crypto, adhd_domain::now())
+            })
+            .unwrap();
+        assert_eq!(finished.state, SessionState::Finished);
+        assert_eq!(finished.ended_reason, Some(EndReason::Completed));
+        assert!(finished.ended_at.is_some());
+
+        let evidence_count: i64 = db
+            .read(|c| Ok(c.query_row("SELECT count(1) FROM evidence", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(evidence_count, 1, "必须写入一条证据");
+
+        let updated_at: String = db
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT updated_at FROM tasks WHERE id = ?1",
+                    params![task.to_string()],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(!updated_at.is_empty(), "任务 updated_at 必须被刷新");
+    }
+
+    #[test]
+    fn finish_is_idempotent() {
+        let f = fixture();
+        let db = f.db();
+        let crypto = f.crypto();
+        let task = seed_task(&db);
+        let s = new_session(task);
+        let sid = s.id;
+        db.write_tx(move |tx| start_in_tx(tx, &s, adhd_domain::now()).map(|_| ()))
+            .unwrap();
+        let req = FinishSession {
+            session_id: sid,
+            reason: EndReason::UserStop,
+            actual_sec: 120,
+            evidence_id: EvidenceId::new(),
+            evidence_kind: None,
+            note: None,
+        };
+        db.write_tx({
+            let crypto = crypto.clone();
+            let req = FinishSession { ..req };
+            move |tx| finish_in_tx(tx, &req, &crypto, adhd_domain::now()).map(|_| ())
+        })
+        .unwrap();
+        let again = FinishSession {
+            session_id: sid,
+            reason: EndReason::UserStop,
+            actual_sec: 120,
+            evidence_id: EvidenceId::new(),
+            evidence_kind: None,
+            note: None,
+        };
+        db.write_tx({
+            let crypto = crypto.clone();
+            move |tx| finish_in_tx(tx, &again, &crypto, adhd_domain::now()).map(|_| ())
+        })
+        .unwrap();
+        let evidence_count: i64 = db
+            .read(|c| Ok(c.query_row("SELECT count(1) FROM evidence", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(evidence_count, 1, "重复 finish 不得重复写账本");
+    }
+
+    #[test]
+    fn finish_injected_failure_leaves_no_partial_writes() {
+        let f = fixture();
+        let db = f.db();
+        let crypto = f.crypto();
+        let task = seed_task(&db);
+        let s = new_session(task);
+        let sid = s.id;
+        db.write_tx(move |tx| start_in_tx(tx, &s, adhd_domain::now()).map(|_| ()))
+            .unwrap();
+
+        // 注入：写会话与证据之后，在刷新 task 的语句上制造错误（不存在的列）。
+        let res = db.write_tx({
+            let crypto = crypto.clone();
+            move |tx| {
+                let req = FinishSession {
+                    session_id: sid,
+                    reason: EndReason::Completed,
+                    actual_sec: 300,
+                    evidence_id: EvidenceId::new(),
+                    evidence_kind: None,
+                    note: Some("备注".into()),
+                };
+                finish_in_tx(tx, &req, &crypto, adhd_domain::now())?;
+                // 事务内制造失败：UPDATE 不存在的列。
+                tx.execute("UPDATE tasks SET non_existent_column = 1 WHERE id = ?1", params![task.to_string()])?;
+                Ok(())
+            }
+        });
+        assert!(res.is_err(), "注入的失败必须向外传播");
+
+        let state: (String, Option<String>) = db
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT state, ended_reason FROM sessions WHERE id = ?1",
+                    params![sid.to_string()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(state.0, "starting", "会话状态必须回滚");
+        assert!(state.1.is_none(), "结束原因必须回滚");
+
+        let evidence_count: i64 = db
+            .read(|c| Ok(c.query_row("SELECT count(1) FROM evidence", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(evidence_count, 0, "证据必须回滚，不能出现部分写入");
+    }
+
+    #[test]
+    fn extend_only_accepts_5_or_10() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let s = new_session(task);
+        let sid = s.id;
+        db.write_tx(move |tx| start_in_tx(tx, &s, adhd_domain::now()).map(|_| ()))
+            .unwrap();
+        let err = db
+            .write_tx(move |tx| extend_in_tx(tx, sid, 7, adhd_domain::now()).map(|_| ()))
+            .unwrap_err();
+        assert_code(&err, ErrorCode::E001);
+
+        let extended = db
+            .write_tx_ret(move |tx| extend_in_tx(tx, sid, 5, adhd_domain::now()))
+            .unwrap();
+        assert_eq!(extended.planned_sec, 900);
+    }
+
+    #[test]
+    fn active_returns_none_after_finish() {
+        let f = fixture();
+        let db = f.db();
+        let crypto = f.crypto();
+        let task = seed_task(&db);
+        let s = new_session(task);
+        let sid = s.id;
+        db.write_tx(move |tx| start_in_tx(tx, &s, adhd_domain::now()).map(|_| ()))
+            .unwrap();
+        assert!(db.read(|c| active(c)).unwrap().is_some());
+        let req = FinishSession {
+            session_id: sid,
+            reason: EndReason::TimeUp,
+            actual_sec: 600,
+            evidence_id: EvidenceId::new(),
+            evidence_kind: None,
+            note: None,
+        };
+        db.write_tx(move |tx| finish_in_tx(tx, &req, &crypto, adhd_domain::now()).map(|_| ()))
+            .unwrap();
+        assert!(db.read(|c| active(c)).unwrap().is_none());
+    }
+}

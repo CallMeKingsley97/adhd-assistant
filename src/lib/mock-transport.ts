@@ -1,0 +1,1646 @@
+/**
+ * 浏览器内存后端：实现 36 条命令与 11 类事件，供 `pnpm dev` 与
+ * `preview.html` 在无 Rust 后端时完整走查交互。
+ *
+ * 它不是产品事实源：数据只存在内存，刷新即回到种子状态。
+ * 真实实现见 PT-04 的 `adhd-shell`，命令名/参数与 `lib/ipc.ts` 一致。
+ */
+import { BLOCKER_META, DEFAULT_EST_MIN, ENERGY_META, EST_MIN_TIERS } from "./domain";
+import type {
+  AppErrorShape,
+  AppSettings,
+  BarState,
+  BlockerOption,
+  BlockerType,
+  Bucket,
+  CaptureRequest,
+  CaptureResult,
+  CompassionCtx,
+  CompassionTag,
+  CompassionUtterance,
+  ConsentId,
+  ConsentState,
+  CrisisCheckResult,
+  DateRange,
+  DateString,
+  DayPlan,
+  DayReview,
+  Draft,
+  DraftStep,
+  EnergyLevel,
+  ErrorCode,
+  EvidenceEvent,
+  EvidenceKind,
+  FinishOutcome,
+  Granularity,
+  IpcCommandName,
+  IsoTimestamp,
+  ParsedTask,
+  PlanItemInput,
+  PlanSuggestion,
+  Session,
+  SessionState,
+  SettingsPatch,
+  Step,
+  StepKind,
+  Task,
+  TaskStatus,
+  WindowLabel,
+} from "./ipc";
+import { EVENTS } from "./events";
+import type { Transport, UnlistenFn } from "./transport";
+import { localDateString, parseTs } from "./time";
+
+type Args = Record<string, unknown>;
+
+const DEFAULT_MESSAGE_KEYS: Record<ErrorCode, string> = {
+  E001: "error.invalid_argument",
+  E002: "error.not_found",
+  E003: "error.state_conflict",
+  E004: "error.storage_failed",
+  E005: "error.crypto_failed",
+  E006: "error.network_unreachable",
+  E007: "error.ai_timeout",
+  E008: "error.ai_schema_mismatch",
+  E009: "error.ai_quota_exceeded",
+  E010: "error.consent_required",
+  E011: "error.crisis_intercepted",
+  E012: "error.hotkey_conflict",
+  E013: "error.permission_missing",
+  E014: "error.provider_rate_limited",
+  E015: "error.internal",
+};
+
+const RETRYABLE: ErrorCode[] = ["E003", "E004", "E006", "E007", "E008", "E013", "E014", "E015"];
+
+function fail(code: ErrorCode, detail?: string): Promise<never> {
+  const error: AppErrorShape = {
+    code,
+    messageKey: DEFAULT_MESSAGE_KEYS[code],
+    retryable: RETRYABLE.includes(code),
+    detail: detail ?? null,
+  };
+  return Promise.reject(error);
+}
+
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function uuid(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `mock-${Math.random().toString(16).slice(2)}-${Date.now()}`;
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function nowIso(): IsoTimestamp {
+  return new Date().toISOString();
+}
+
+function isoOffsetSec(offsetSec: number): IsoTimestamp {
+  return new Date(Date.now() + offsetSec * 1000).toISOString();
+}
+
+function tsAtDaysAgo(daysAgo: number, hour: number, minute: number): IsoTimestamp {
+  const date = new Date();
+  date.setDate(date.getDate() - daysAgo);
+  date.setHours(hour, minute, 0, 0);
+  return date.toISOString();
+}
+
+function defaultSettings(): AppSettings {
+  return {
+    tone: "gentle",
+    notificationsEnabled: false,
+    dayCloseTime: "21:00",
+    breakReminderEnabled: false,
+    hotkeyCapture: "Alt+Shift+Space",
+    hotkeyBarToggle: "CmdOrCtrl+Shift+B",
+    asrMode: "local",
+    cloudLlmEnabled: false,
+    telemetryEnabled: false,
+    reduceMotion: "auto",
+    highContrast: false,
+    colorVisionFriendly: false,
+    fontScale: 1,
+    theme: "auto",
+    barVisible: true,
+    hideBarOnFullscreen: true,
+    ageGate: "adult",
+    locale: "zh-CN",
+  };
+}
+
+type Preset =
+  | "default"
+  | "empty"
+  | "ledger-empty"
+  | "timer-starting"
+  | "timer-running"
+  | "timer-paused"
+  | "timer-overtime"
+  | "plan-candidates"
+  | "plan-ready";
+
+interface SessionMeta {
+  pausedAccumMs: number;
+  pausedAt: number | null;
+}
+
+interface MockState {
+  tasks: Map<string, Task>;
+  steps: Map<string, Step[]>;
+  sessions: Map<string, Session>;
+  sessionMeta: Map<string, SessionMeta>;
+  activeId: string | null;
+  evidence: EvidenceEvent[];
+  plans: Map<string, DayPlan>;
+  consents: Map<ConsentId, ConsentState>;
+  settings: AppSettings;
+  draft: Draft | null;
+  regenCount: Map<string, number>;
+  cancelled: Set<string>;
+  telemetry: Array<{ name: string; props: Record<string, unknown>; at: string }>;
+  primaryTaskId: string | null;
+}
+
+function emptyState(): MockState {
+  return {
+    tasks: new Map(),
+    steps: new Map(),
+    sessions: new Map(),
+    sessionMeta: new Map(),
+    activeId: null,
+    evidence: [],
+    plans: new Map(),
+    consents: new Map(),
+    settings: defaultSettings(),
+    draft: null,
+    regenCount: new Map(),
+    cancelled: new Set(),
+    telemetry: [],
+    primaryTaskId: null,
+  };
+}
+
+let state: MockState = emptyState();
+const listeners = new Map<string, Set<(payload: unknown) => void>>();
+let ticker: ReturnType<typeof setInterval> | null = null;
+
+function emit(event: string, payload: unknown): void {
+  const group = listeners.get(event);
+  if (!group) return;
+  for (const handler of group) {
+    try {
+      handler(payload);
+    } catch {
+      // 单个订阅者异常不影响其他窗口的订阅。
+    }
+  }
+}
+
+function addListener(event: string, handler: (payload: unknown) => void): UnlistenFn {
+  let group = listeners.get(event);
+  if (!group) {
+    group = new Set();
+    listeners.set(event, group);
+  }
+  group.add(handler);
+  if (event === EVENTS.barState) {
+    const current = currentBar();
+    queueMicrotask(() => {
+      if (group?.has(handler)) handler(current);
+    });
+  }
+  return () => {
+    group?.delete(handler);
+  };
+}
+
+const EST_KINDS: StepKind[] = ["physical", "think", "physical", "communicate", "switch"];
+
+function normalizeEst(value: number): number {
+  return EST_MIN_TIERS.reduce((best, tier) =>
+    Math.abs(tier - value) < Math.abs(best - value) ? tier : best,
+  );
+}
+
+function shortTitle(text: string): string {
+  const cleaned = text
+    .trim()
+    .replace(/^(我想|我要|我需要|得|要)/, "")
+    .replace(/[，。！？,.!?].*$/, "")
+    .trim();
+  return Array.from(cleaned || text.trim()).slice(0, 24).join("") || "记下的一件事";
+}
+
+const KEYWORD_STEPS: Array<{ keys: string[]; steps: DraftStep[] }> = [
+  {
+    keys: ["周报"],
+    steps: [
+      {
+        action: "打开周报文档，写 3 个关键词",
+        estMin: 10,
+        doneWhen: "文档里出现了 3 个关键词",
+        kind: "physical",
+      },
+      {
+        action: "补上周项目进展的两段话",
+        estMin: 25,
+        doneWhen: "两段话各写满三行",
+        kind: "physical",
+      },
+      {
+        action: "把文档发到群里",
+        estMin: 2,
+        doneWhen: "消息已发出",
+        kind: "communicate",
+      },
+    ],
+  },
+  {
+    keys: ["邮件", "回信"],
+    steps: [
+      {
+        action: "打开收件箱，只处理未读的三封",
+        estMin: 8,
+        doneWhen: "三封都点开过",
+        kind: "physical",
+      },
+      {
+        action: "每封只回三句话",
+        estMin: 5,
+        doneWhen: "三封都点了发送",
+        kind: "communicate",
+      },
+    ],
+  },
+  {
+    keys: ["论文", "开题"],
+    steps: [
+      {
+        action: "打开学校模板，标出必填项",
+        estMin: 10,
+        doneWhen: "模板上标出了 3 个必填项",
+        kind: "physical",
+      },
+      {
+        action: "写下大纲的五个小标题",
+        estMin: 15,
+        doneWhen: "文档里有五个标题",
+        kind: "physical",
+      },
+      {
+        action: "只写第一段的前三句",
+        estMin: 10,
+        doneWhen: "第一段有三句话",
+        kind: "physical",
+      },
+    ],
+  },
+  {
+    keys: ["桌面", "收拾", "整理"],
+    steps: [
+      {
+        action: "把桌上的纸分成三摞",
+        estMin: 2,
+        doneWhen: "桌面只剩三摞纸",
+        kind: "physical",
+      },
+      {
+        action: "只留下今天要看的一张",
+        estMin: 1,
+        doneWhen: "面前只有一张纸",
+        kind: "switch",
+      },
+    ],
+  },
+];
+
+const GENERIC_STEPS: DraftStep[] = [
+  {
+    action: "打开这件事对应的文件或页面，读两分钟",
+    estMin: 2,
+    doneWhen: "页面已经打开",
+    kind: "physical",
+  },
+  {
+    action: "写下第一行或第一个关键词",
+    estMin: 5,
+    doneWhen: "文档里有一行字",
+    kind: "physical",
+  },
+  {
+    action: "标出最想先处理的一个点",
+    estMin: 2,
+    doneWhen: "有一个明确的标记",
+    kind: "think",
+  },
+  {
+    action: "把这一小段做完，停一下",
+    estMin: 10,
+    doneWhen: "完成了一小段",
+    kind: "physical",
+  },
+  {
+    action: "关掉不相关的窗口",
+    estMin: 1,
+    doneWhen: "只剩一个窗口",
+    kind: "switch",
+  },
+  {
+    action: "给自己倒杯水",
+    estMin: 1,
+    doneWhen: "水杯在旁边",
+    kind: "physical",
+  },
+];
+
+function ruleSteps(title: string, granularity: Granularity): DraftStep[] {
+  const hit = KEYWORD_STEPS.find((group) => group.keys.some((key) => title.includes(key)));
+  const base = hit ? hit.steps : GENERIC_STEPS.slice(0, 3);
+  const target = granularity === "L1" ? 3 : granularity === "L2" ? 6 : 9;
+  const merged = [...base];
+  for (let index = 0; merged.length < target; index += 1) {
+    const extra = GENERIC_STEPS[index % GENERIC_STEPS.length];
+    if (extra) merged.push({ ...extra, action: `${extra.action}` });
+  }
+  return merged.slice(0, Math.min(target, 12)).map((step, index) => ({
+    ...step,
+    estMin: normalizeEst(step.estMin || DEFAULT_EST_MIN),
+    kind: step.kind ?? EST_KINDS[index % EST_KINDS.length] ?? "physical",
+  }));
+}
+
+function aiSteps(title: string, granularity: Granularity): DraftStep[] {
+  return ruleSteps(title, granularity).map((step, index) => ({
+    ...step,
+    action:
+      index === 0
+        ? step.action.startsWith("打开")
+          ? step.action.replace("打开", "先打开")
+          : `先${step.action}`
+        : step.action,
+    hint: index === 0 ? "只做两分钟也可以，随时能停。" : step.hint,
+  }));
+}
+
+function parsedOf(
+  task: Task,
+  steps: DraftStep[],
+  granularity: Granularity,
+  inference: "ai" | "rule",
+  warnings: string[] = [],
+): ParsedTask {
+  const first = steps[0] ?? GENERIC_STEPS[0];
+  if (!first) throw new Error("mock 步骤生成失败");
+  return {
+    taskId: task.id,
+    title: task.title,
+    nextStep: first,
+    granularity,
+    confidence: inference === "ai" ? 0.82 : 0.58,
+    warnings,
+    clarify: null,
+    inference,
+  };
+}
+
+function toSteps(taskId: string, drafts: DraftStep[]): Step[] {
+  return drafts.map((draft, index) => ({
+    id: uuid(),
+    taskId,
+    seq: index,
+    action: draft.action,
+    doneWhen: draft.doneWhen,
+    estMin: normalizeEst(draft.estMin),
+    kind: draft.kind ?? "physical",
+    hint: draft.hint ?? null,
+    completedAt: null,
+  }));
+}
+
+function seedCore(): void {
+  const addTask = (
+    title: string,
+    status: TaskStatus,
+    estMin: number,
+    drafts: DraftStep[],
+    granularity: Granularity = "L1",
+  ): Task => {
+    const time = nowIso();
+    const task: Task = {
+      id: uuid(),
+      title,
+      status,
+      source: "hotkey",
+      locale: "zh-CN",
+      granularity,
+      estMin,
+      inference: "rule",
+      createdAt: time,
+      updatedAt: time,
+      archivedAt: null,
+    };
+    state.tasks.set(task.id, task);
+    state.steps.set(task.id, toSteps(task.id, drafts));
+    return task;
+  };
+
+  const weekly = addTask("写周报", "ready", 10, KEYWORD_STEPS[0]?.steps ?? [], "L2");
+  const mail = addTask("回三封邮件", "ready", 8, KEYWORD_STEPS[1]?.steps ?? []);
+  const desk = addTask("理桌面上的三张纸", "ready", 2, KEYWORD_STEPS[3]?.steps ?? []);
+  const outline = addTask("把开题报告大纲列出来", "ready", 25, KEYWORD_STEPS[2]?.steps ?? []);
+  addTask("预约牙医", "ready", 5, [
+    {
+      action: "打开预约页面，找最早的空位",
+      estMin: 5,
+      doneWhen: "选好了一个时间",
+      kind: "physical",
+    },
+  ]);
+  addTask(
+    "整理上周的会议记录",
+    "captured",
+    15,
+    [
+      {
+        action: "把录音拖进转写工具",
+        estMin: 5,
+        doneWhen: "转写稿出现了",
+        kind: "physical",
+      },
+      {
+        action: "只整理三个决定",
+        estMin: 15,
+        doneWhen: "文档里有三条决定",
+        kind: "physical",
+      },
+    ],
+    "L2",
+  );
+  addTask("给房东发消息说漏水", "ready", 2, [
+    {
+      action: "打开聊天窗口，打第一句",
+      estMin: 2,
+      doneWhen: "消息在输入框里",
+      kind: "communicate",
+    },
+  ]);
+  addTask("读论文前两页", "scheduled", 10, [
+    {
+      action: "读前两页，标两个关键词",
+      estMin: 10,
+      doneWhen: "页边有两个标记",
+      kind: "physical",
+    },
+  ]);
+
+  state.primaryTaskId = weekly.id;
+
+  const pushEvidence = (
+    kind: EvidenceKind,
+    taskId: string | null,
+    minutes: number | null,
+    note: string | null,
+    daysAgo: number,
+    hour: number,
+    minute: number,
+  ): void => {
+    state.evidence.push({
+      id: uuid(),
+      kind,
+      taskId,
+      minutes,
+      note,
+      at: tsAtDaysAgo(daysAgo, hour, minute),
+    });
+  };
+
+  pushEvidence("session_completed", weekly.id, 12, "写了周报初稿", 0, 14, 20);
+  pushEvidence("session_completed", mail.id, 8, "回了三封邮件", 0, 9, 5);
+  pushEvidence("stopped_here", outline.id, 3, "只是打开了文档，停在这里", 1, 21, 40);
+  pushEvidence("session_completed", desk.id, 2, "理了桌面上的三张纸", 1, 15, 12);
+  pushEvidence("captured_thought", null, null, "记下了一个念头", 2, 10, 30);
+  pushEvidence("partial_progress", outline.id, 15, "写了三段大纲", 3, 16, 5);
+  pushEvidence("session_completed", null, 10, "读了论文前两页", 4, 11, 20);
+  pushEvidence("self_care_action", null, 10, "散步十分钟", 5, 20, 10);
+  pushEvidence("session_completed", null, 5, "约上了牙医", 6, 9, 40);
+}
+
+function seedPlan(mode: "empty" | "items" = "empty"): void {
+  const date = localDateString();
+  const energy: EnergyLevel = "e3";
+  const all = Array.from(state.tasks.values());
+  const weekly = all.find((task) => task.title === "写周报");
+  const mail = all.find((task) => task.title === "回三封邮件");
+  const desk = all.find((task) => task.title === "理桌面上的三张纸");
+  const items =
+    mode === "items" && weekly && mail && desk
+      ? [
+          { taskId: weekly.id, bucket: "must" as const, plannedMin: 25, movedFrom: null, done: false },
+          { taskId: mail.id, bucket: "want" as const, plannedMin: 15, movedFrom: null, done: false },
+          { taskId: desk.id, bucket: "tiny" as const, plannedMin: 2, movedFrom: null, done: false },
+        ]
+      : [];
+  const plan: DayPlan = {
+    id: uuid(),
+    date,
+    energy,
+    capacityMin: ENERGY_META[energy].capacityMin,
+    items,
+    doneCount: 0,
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+  };
+  state.plans.set(date, plan);
+  for (const item of items) {
+    const task = state.tasks.get(item.taskId);
+    if (task) {
+      task.status = "scheduled";
+      task.updatedAt = nowIso();
+    }
+  }
+}
+
+/**
+ * mock 侧的同意文案版本。
+ *
+ * 与后端 `consents::COPY_VERSION`（`"v1"`）保持一致。**不要**写成看起来更
+ * 好看的日期串——两边不一致会让真实后端拒绝每一次 `consent_set`，而 mock
+ * 不校验的话浏览器里一切正常，故障只会在真机上出现。
+ */
+const MOCK_CONSENT_VERSION = "v1";
+
+/**
+ * mock 侧的删除确认令牌。
+ *
+ * 与后端 `routes::privacy::expected_token()`（`"DELETE-ALL-DATA"`）保持一致。
+ * mock 若放水接受任何令牌，「前端提示的字符串和后端要的对不上」这类故障
+ * 在浏览器里永远看不见——这和同意版本那次是同一个坑。
+ */
+const MOCK_DELETE_TOKEN = "DELETE-ALL-DATA";
+
+function seedConsents(): void {
+  const base = (id: ConsentId, granted: boolean): ConsentState => ({
+    consentId: id,
+    version: MOCK_CONSENT_VERSION,
+    granted,
+    grantedAt: granted ? nowIso() : null,
+  });
+  state.consents.set("sensitive_health", base("sensitive_health", true));
+  state.consents.set("cloud_llm", base("cloud_llm", false));
+  state.consents.set("cloud_asr", base("cloud_asr", false));
+  state.consents.set("telemetry", base("telemetry", false));
+}
+
+function seedSession(preset: Preset): void {
+  if (!state.primaryTaskId) return;
+  const task = state.tasks.get(state.primaryTaskId);
+  if (!task) return;
+  const startOffset =
+    preset === "timer-running"
+      ? -138
+      : preset === "timer-paused"
+        ? -300
+        : preset === "timer-overtime"
+          ? -735
+          : 0;
+  const sessionState: SessionState =
+    preset === "timer-paused"
+      ? "paused"
+      : preset === "timer-overtime"
+        ? "overtime"
+        : preset === "timer-running"
+          ? "running"
+          : "starting";
+  const plannedSec = 600;
+  const time = nowIso();
+  const session: Session = {
+    id: uuid(),
+    taskId: task.id,
+    stepId: state.steps.get(task.id)?.[0]?.id ?? null,
+    plannedSec,
+    startedAt: isoOffsetSec(startOffset),
+    endedAt: null,
+    actualSec: Math.max(0, -startOffset),
+    state: sessionState,
+    endedReason: null,
+    continueOf: null,
+    createdAt: time,
+    updatedAt: time,
+  };
+  state.sessions.set(session.id, session);
+  state.sessionMeta.set(session.id, {
+    pausedAccumMs: 0,
+    pausedAt: sessionState === "paused" ? Date.now() : null,
+  });
+  state.activeId = session.id;
+  task.status = "active";
+  startTicker();
+}
+
+function resetState(preset: Preset = "default"): void {
+  stopTicker();
+  state = emptyState();
+  seedConsents();
+  if (preset === "empty") return;
+  seedCore();
+  if (preset === "ledger-empty") state.evidence = [];
+  if (preset === "plan-candidates") seedPlan("empty");
+  if (preset === "plan-ready") seedPlan("items");
+  if (preset.startsWith("timer-")) seedSession(preset);
+}
+
+// ---------------------------------------------------------------------------
+// 会话时钟（1Hz）
+// ---------------------------------------------------------------------------
+
+function elapsedSec(session: Session, meta: SessionMeta): number {
+  const end = session.endedAt ? parseTs(session.endedAt) : Date.now();
+  let ms = end - parseTs(session.startedAt) - meta.pausedAccumMs;
+  if (meta.pausedAt !== null && !session.endedAt) ms -= Date.now() - meta.pausedAt;
+  return Math.max(0, Math.floor(ms / 1000));
+}
+
+function tickOf(session: Session, elapsed: number): {
+  remainingSec: number;
+  overtimeSec: number;
+  state: SessionState;
+} {
+  return {
+    remainingSec: Math.max(0, session.plannedSec - elapsed),
+    overtimeSec: Math.max(0, elapsed - session.plannedSec),
+    state: session.state,
+  };
+}
+
+function tickerStep(): void {
+  const id = state.activeId;
+  if (!id) {
+    stopTicker();
+    return;
+  }
+  const session = state.sessions.get(id);
+  if (!session) {
+    state.activeId = null;
+    stopTicker();
+    return;
+  }
+  const meta = state.sessionMeta.get(id) ?? { pausedAccumMs: 0, pausedAt: null };
+  state.sessionMeta.set(id, meta);
+  const elapsed = elapsedSec(session, meta);
+
+  if (session.state === "starting" && elapsed >= 3) {
+    session.state = "running";
+    session.updatedAt = nowIso();
+  }
+  if (session.state === "running" && elapsed >= session.plannedSec) {
+    session.state = "overtime";
+    session.updatedAt = nowIso();
+    emitBar();
+  }
+  if (session.state === "running" || session.state === "overtime") {
+    session.actualSec = elapsed;
+    emit(EVENTS.sessionTick, tickOf(session, elapsed));
+    emitBar();
+  }
+}
+
+function startTicker(): void {
+  if (ticker !== null) return;
+  ticker = setInterval(tickerStep, 1000);
+}
+
+function stopTicker(): void {
+  if (ticker !== null) clearInterval(ticker);
+  ticker = null;
+}
+
+function nextReadyTask(): Task | null {
+  for (const task of state.tasks.values()) {
+    if (task.status === "ready" || task.status === "scheduled") return task;
+  }
+  return null;
+}
+
+function currentBar(): BarState {
+  const idleCount = Array.from(state.tasks.values()).filter(
+    (task) => task.status === "ready" || task.status === "scheduled",
+  ).length;
+  if (!state.activeId) {
+    return {
+      mode: "idle",
+      title: nextReadyTask()?.title ?? null,
+      remainingSec: null,
+      overtimeSec: null,
+      idleCount,
+      sessionId: null,
+    };
+  }
+  const session = state.sessions.get(state.activeId);
+  if (!session) {
+    return { mode: "idle", title: nextReadyTask()?.title ?? null, idleCount, sessionId: null };
+  }
+  const task = state.tasks.get(session.taskId);
+  const meta = state.sessionMeta.get(session.id) ?? { pausedAccumMs: 0, pausedAt: null };
+  const elapsed = elapsedSec(session, meta);
+  const tick = tickOf(session, elapsed);
+  const mode =
+    session.state === "paused"
+      ? "paused"
+      : session.state === "overtime"
+        ? "overtime"
+        : "running";
+  return {
+    mode,
+    title: task?.title ?? null,
+    remainingSec: tick.remainingSec,
+    overtimeSec: tick.overtimeSec,
+    idleCount,
+    sessionId: session.id,
+  };
+}
+
+function emitBar(): void {
+  emit(EVENTS.barState, currentBar());
+}
+
+function hydrateTask(task: Task): Task {
+  const steps = state.steps.get(task.id);
+  return clone(steps ? { ...task, steps } : task);
+}
+
+// ---------------------------------------------------------------------------
+// 规则类能力
+// ---------------------------------------------------------------------------
+
+/**
+ * 与后端 `routes::system::crisis_check` 同规则的本地模拟。
+ *
+ * 返回值形状必须与 `CrisisCheckResult` 一致（`verdict`/`layer`/`referral`），
+ * 否则真实 Tauri 路径与 mock 路径的行为会分叉，前端按错误的形状写代码。
+ */
+function crisisCheck(text: string): CrisisCheckResult {
+  const compact = text.replace(/\s+/g, "");
+  const negated = [
+    "不会自杀",
+    "不想自杀",
+    "没有自杀",
+    "不自杀",
+    "不会自伤",
+    "没想过自杀",
+    "不会轻生",
+  ].some((phrase) => compact.includes(phrase));
+  if (negated) return { verdict: "none", layer: "none" };
+  const crisis = [
+    "自杀",
+    "轻生",
+    "不想活",
+    "结束生命",
+    "自伤",
+    "割腕",
+    "跳楼",
+    "吞药",
+    "一了百了",
+    "活不下去",
+  ].some((phrase) => compact.includes(phrase));
+  if (crisis) {
+    return {
+      verdict: "refer",
+      layer: "keyword",
+      referral: "如果你此刻有危险，请联系当地急救或拨打心理援助热线。",
+    };
+  }
+  // 强情绪不单独成档：返回 none，让界面用普通温和文案接住，
+  // 而不是给一个「关注」标签让用户自己掂量严重程度。
+  return { verdict: "none", layer: "none" };
+}
+
+function consentGranted(id: ConsentId): boolean {
+  return state.consents.get(id)?.granted ?? false;
+}
+
+function cloudAllowed(requested: boolean): boolean {
+  return requested && state.settings.cloudLlmEnabled && consentGranted("cloud_llm");
+}
+
+function consentRequired(id: ConsentId): Promise<never> {
+  return fail("E010", id);
+}
+
+function pushEvidence(
+  kind: EvidenceKind,
+  taskId: string | null,
+  minutes: number | null,
+  note: string | null,
+): void {
+  state.evidence.push({
+    id: uuid(),
+    kind,
+    taskId,
+    minutes,
+    note,
+    at: nowIso(),
+  });
+}
+
+function scheduleBreakdown(
+  requestId: string,
+  task: Task,
+  granularity: Granularity,
+  allowCloud: boolean,
+  useAi: boolean,
+): void {
+  const rule = ruleSteps(task.title, granularity);
+  setTimeout(() => {
+    if (state.cancelled.has(requestId)) return;
+    emit(EVENTS.breakdownChunk, {
+      requestId,
+      partial: { taskId: task.id, title: task.title, nextStep: rule[0], stepsSoFar: rule },
+    });
+  }, 40);
+  setTimeout(() => {
+    if (state.cancelled.has(requestId)) return;
+    emit(EVENTS.breakdownDone, {
+      requestId,
+      taskId: task.id,
+      parsed: parsedOf(task, rule, granularity, "rule"),
+      steps: rule,
+      inference: "rule",
+    });
+  }, 90);
+
+  if (!allowCloud) return;
+  if (!useAi) return;
+  const ai = aiSteps(task.title, granularity);
+  setTimeout(() => {
+    if (state.cancelled.has(requestId)) return;
+    emit(EVENTS.breakdownChunk, {
+      requestId,
+      partial: { taskId: task.id, title: task.title, nextStep: ai[0], stepsSoFar: ai },
+    });
+  }, 720);
+  setTimeout(() => {
+    if (state.cancelled.has(requestId)) return;
+    emit(EVENTS.breakdownDone, {
+      requestId,
+      taskId: task.id,
+      parsed: parsedOf(task, ai, granularity, "ai"),
+      steps: ai,
+      inference: "ai",
+    });
+  }, 820);
+}
+
+function interventionFor(blocker: BlockerType): {
+  action: string;
+  rationale: string;
+  estMin: number;
+  sessionTemplate: number;
+  alternatives: Array<{ action: string; estMin: number }>;
+} {
+  switch (blocker) {
+    case "too_big":
+      return {
+        action: "只做两分钟",
+        rationale: "先打开它，只写标题，不管写得好不好。",
+        estMin: 2,
+        sessionTemplate: 120,
+        alternatives: [
+          { action: "只写开头三句", estMin: 5 },
+          { action: "再把这一步拆小一半", estMin: 2 },
+        ],
+      };
+    case "too_vague":
+      return {
+        action: "定一个完成的样子",
+        rationale: "先写下做完时能看到什么，再动手。",
+        estMin: 1,
+        sessionTemplate: 60,
+        alternatives: [
+          { action: "写下三个关键词", estMin: 2 },
+          { action: "只选一个最小的动作", estMin: 1 },
+        ],
+      };
+    case "too_afraid":
+      return {
+        action: "先写糟糕版本",
+        rationale: "这一版不用给任何人看。",
+        estMin: 5,
+        sessionTemplate: 300,
+        alternatives: [
+          { action: "只写开头三句", estMin: 5 },
+          { action: "先发给一个信任的人看", estMin: 5 },
+        ],
+      };
+    case "no_energy":
+      return {
+        action: "现在就做这一小步",
+        rationale: "今天只做这一件也可以。",
+        estMin: 2,
+        sessionTemplate: 120,
+        alternatives: [
+          { action: "先恢复十分钟", estMin: 10 },
+          { action: "只整理桌面的一角", estMin: 2 },
+        ],
+      };
+    default:
+      return {
+        action: "只做两分钟",
+        rationale: "先碰一下这件事，停在哪里都可以。",
+        estMin: 2,
+        sessionTemplate: 120,
+        alternatives: [],
+      };
+  }
+}
+
+function planCapacity(level: EnergyLevel): number {
+  return ENERGY_META[level].capacityMin;
+}
+
+function ensurePlan(date: DateString): DayPlan {
+  const existing = state.plans.get(date);
+  if (existing) return existing;
+  const level: EnergyLevel = "e3";
+  const plan: DayPlan = {
+    id: uuid(),
+    date,
+    energy: level,
+    capacityMin: planCapacity(level),
+    items: [],
+    doneCount: 0,
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+  };
+  state.plans.set(date, plan);
+  return plan;
+}
+
+function planTotal(plan: DayPlan): number {
+  return plan.items.reduce((sum, item) => sum + item.plannedMin, 0);
+}
+
+// ---------------------------------------------------------------------------
+// 命令实现
+// ---------------------------------------------------------------------------
+
+const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
+  async capture_submit(raw) {
+    const req = raw.req as CaptureRequest;
+    const text = typeof req?.text === "string" ? req.text.trim() : "";
+    if (text.length < 2) return fail("E001", "内容太短");
+    if (text.length > 500) return fail("E001", "内容过长");
+
+    const verdict = crisisCheck(text);
+    if (verdict.verdict === "refer") {
+      emit(EVENTS.crisisTriggered, { route: "referral" });
+      return fail("E011", "referral");
+    }
+    if (!consentGranted("sensitive_health")) return consentRequired("sensitive_health");
+
+    const title = shortTitle(text);
+    const granularity: Granularity = "L1";
+    const drafts = ruleSteps(title, granularity);
+    const time = nowIso();
+    const task: Task = {
+      id: uuid(),
+      title,
+      status: "captured",
+      source: req.source ?? "hotkey",
+      locale: req.locale ?? "zh-CN",
+      granularity,
+      estMin: drafts[0]?.estMin ?? DEFAULT_EST_MIN,
+      inference: "rule",
+      createdAt: time,
+      updatedAt: time,
+      archivedAt: null,
+    };
+    state.tasks.set(task.id, task);
+    state.steps.set(task.id, toSteps(task.id, drafts));
+    emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+
+    const parsed = parsedOf(task, drafts, granularity, "rule");
+    const result: CaptureResult = {
+      taskId: task.id,
+      parsed,
+      mode: "rule",
+      latencyMs: 18,
+    };
+
+    if (cloudAllowed(true)) {
+      const requestId = `capture-${task.id}`;
+      const ai = aiSteps(title, granularity);
+      setTimeout(() => {
+        if (!state.tasks.has(task.id)) return;
+        emit(EVENTS.breakdownChunk, {
+          requestId,
+          partial: { taskId: task.id, title, nextStep: ai[0], stepsSoFar: ai },
+        });
+      }, 640);
+      setTimeout(() => {
+        if (!state.tasks.has(task.id)) return;
+        emit(EVENTS.breakdownDone, {
+          requestId,
+          taskId: task.id,
+          parsed: parsedOf(task, ai, granularity, "ai"),
+          steps: ai,
+          inference: "ai",
+        });
+      }, 760);
+    }
+
+    await wait(20);
+    return result;
+  },
+
+  async capture_draft_get() {
+    return state.draft ? clone(state.draft) : null;
+  },
+
+  async capture_draft_save(raw) {
+    const draft = raw.draft as Draft;
+    state.draft = { text: String(draft?.text ?? ""), updatedAt: nowIso() };
+    return null;
+  },
+
+  async task_list(raw) {
+    const filter = (raw.filter ?? {}) as { status?: TaskStatus; date?: string; limit?: number };
+    let tasks = Array.from(state.tasks.values());
+    if (filter.status) tasks = tasks.filter((task) => task.status === filter.status);
+    if (filter.date) tasks = tasks.filter((task) => localDateString(new Date(task.createdAt)) === filter.date);
+    tasks.sort((a, b) => parseTs(b.createdAt) - parseTs(a.createdAt));
+    const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200);
+    return tasks.slice(0, limit).map(hydrateTask);
+  },
+
+  async task_get(raw) {
+    const task = state.tasks.get(String(raw.id));
+    if (!task) return fail("E002", "task");
+    return hydrateTask(task);
+  },
+
+  async task_update(raw) {
+    const task = state.tasks.get(String(raw.id));
+    if (!task) return fail("E002", "task");
+    const patch = (raw.patch ?? {}) as {
+      title?: string;
+      estMin?: number;
+      status?: TaskStatus;
+    };
+    if (patch.status && patch.status !== task.status) {
+      const allowed: Record<TaskStatus, TaskStatus[]> = {
+        captured: ["ready", "archived"],
+        ready: ["scheduled", "active", "archived", "done"],
+        scheduled: ["ready", "active", "archived"],
+        active: ["ready", "done", "archived"],
+        done: ["ready", "archived"],
+        archived: ["ready"],
+      };
+      if (!allowed[task.status].includes(patch.status)) {
+        return fail("E003", `${task.status} 不能到 ${patch.status}`);
+      }
+      task.status = patch.status;
+    }
+    if (typeof patch.title === "string" && patch.title.trim()) task.title = patch.title.trim();
+    if (typeof patch.estMin === "number") task.estMin = normalizeEst(patch.estMin);
+    task.updatedAt = nowIso();
+    emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+    return hydrateTask(task);
+  },
+
+  async task_archive(raw) {
+    const task = state.tasks.get(String(raw.id));
+    if (!task) return fail("E002", "task");
+    task.status = "archived";
+    task.archivedAt = nowIso();
+    task.updatedAt = nowIso();
+    emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+    return null;
+  },
+
+  async task_delete(raw) {
+    const id = String(raw.id);
+    if (!state.tasks.has(id)) return fail("E002", "task");
+    state.tasks.delete(id);
+    state.steps.delete(id);
+    return null;
+  },
+
+  async breakdown_begin(raw) {
+    const task = state.tasks.get(String(raw.taskId));
+    if (!task) return fail("E002", "task");
+    const granularity = (raw.granularity ?? "L1") as Granularity;
+    const opts = (raw.opts ?? { allowCloud: false }) as { allowCloud?: boolean };
+    const allowCloud = Boolean(opts.allowCloud);
+    if (allowCloud && !consentGranted("cloud_llm")) return consentRequired("cloud_llm");
+    if (crisisCheck(task.title).verdict === "refer") {
+      emit(EVENTS.crisisTriggered, { route: "referral" });
+      return fail("E011", "referral");
+    }
+    const requestId = `req-${uuid()}`;
+    scheduleBreakdown(requestId, task, granularity, allowCloud, allowCloud);
+    return requestId;
+  },
+
+  async breakdown_regenerate(raw) {
+    const task = state.tasks.get(String(raw.taskId));
+    if (!task) return fail("E002", "task");
+    const count = (state.regenCount.get(task.id) ?? 0) + 1;
+    state.regenCount.set(task.id, count);
+    const requestId = `regen-${uuid()}`;
+    const useAi = count <= 3 && consentGranted("cloud_llm") && state.settings.cloudLlmEnabled;
+    scheduleBreakdown(requestId, task, task.granularity ?? "L1", useAi, useAi);
+    return requestId;
+  },
+
+  async breakdown_apply(raw) {
+    const task = state.tasks.get(String(raw.taskId));
+    if (!task) return fail("E002", "task");
+    const incoming = (raw.steps ?? []) as Step[];
+    if (incoming.length === 0) return fail("E001", "步骤不能为空");
+    const steps: Step[] = incoming.map((step, index) => ({
+      id: step.id && step.id.length > 0 ? step.id : uuid(),
+      taskId: task.id,
+      seq: index,
+      action: step.action,
+      doneWhen: step.doneWhen ?? null,
+      estMin: normalizeEst(step.estMin),
+      kind: step.kind ?? "physical",
+      hint: step.hint ?? null,
+      completedAt: step.completedAt ?? null,
+    }));
+    state.steps.set(task.id, steps);
+    task.status = task.status === "active" ? "active" : "ready";
+    task.estMin = Math.min(
+      480,
+      steps.reduce((sum, step) => sum + step.estMin, 0),
+    );
+    task.updatedAt = nowIso();
+    emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+    return hydrateTask(task);
+  },
+
+  async breakdown_cancel(raw) {
+    state.cancelled.add(String(raw.requestId));
+    return null;
+  },
+
+  async session_start(raw) {
+    const task = state.tasks.get(String(raw.taskId));
+    if (!task) return fail("E002", "task");
+    if (state.activeId) return fail("E003", "已有进行中的会话");
+    const plannedMin = Math.min(Math.max(Number(raw.plannedMin ?? 10), 1), 360);
+    const stepIndex = Math.max(0, Number(raw.stepIndex ?? 0));
+    const steps = state.steps.get(task.id) ?? [];
+    const time = nowIso();
+    const session: Session = {
+      id: uuid(),
+      taskId: task.id,
+      stepId: steps[stepIndex]?.id ?? null,
+      plannedSec: plannedMin * 60,
+      startedAt: time,
+      endedAt: null,
+      actualSec: 0,
+      state: "starting",
+      endedReason: null,
+      continueOf: null,
+      createdAt: time,
+      updatedAt: time,
+    };
+    state.sessions.set(session.id, session);
+    state.sessionMeta.set(session.id, { pausedAccumMs: 0, pausedAt: null });
+    state.activeId = session.id;
+    if (task.status !== "active") task.status = "active";
+    task.updatedAt = time;
+    startTicker();
+    emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+    emitBar();
+    return clone(session);
+  },
+
+  async session_pause(raw) {
+    const session = state.sessions.get(String(raw.id));
+    if (!session) return fail("E002", "session");
+    if (session.state !== "running" && session.state !== "overtime") {
+      return fail("E003", session.state);
+    }
+    const meta = state.sessionMeta.get(session.id) ?? { pausedAccumMs: 0, pausedAt: null };
+    if (meta.pausedAt === null) meta.pausedAt = Date.now();
+    state.sessionMeta.set(session.id, meta);
+    session.state = "paused";
+    session.updatedAt = nowIso();
+    const elapsed = elapsedSec(session, meta);
+    session.actualSec = elapsed;
+    emit(EVENTS.sessionTick, tickOf(session, elapsed));
+    emitBar();
+    return clone(session);
+  },
+
+  async session_resume(raw) {
+    const session = state.sessions.get(String(raw.id));
+    if (!session) return fail("E002", "session");
+    if (session.state !== "paused") return fail("E003", session.state);
+    const meta = state.sessionMeta.get(session.id) ?? { pausedAccumMs: 0, pausedAt: null };
+    if (meta.pausedAt !== null) {
+      meta.pausedAccumMs += Date.now() - meta.pausedAt;
+      meta.pausedAt = null;
+    }
+    state.sessionMeta.set(session.id, meta);
+    session.state = "running";
+    session.updatedAt = nowIso();
+    emitBar();
+    return clone(session);
+  },
+
+  async session_finish(raw) {
+    const session = state.sessions.get(String(raw.id));
+    if (!session) return fail("E002", "session");
+    const outcome = (raw.outcome ?? { kind: "stopped_here" }) as FinishOutcome;
+    const meta = state.sessionMeta.get(session.id) ?? { pausedAccumMs: 0, pausedAt: null };
+    const wasStarting = session.state === "starting";
+    const elapsed = elapsedSec(session, meta);
+    session.actualSec = elapsed;
+    session.state = "finished";
+    session.endedAt = nowIso();
+    session.updatedAt = session.endedAt;
+    session.endedReason =
+      outcome.kind === "completed" ? "completed" : outcome.kind === "partial" ? "user_stop" : "user_stop";
+    state.activeId = null;
+    stopTicker();
+
+    const task = state.tasks.get(session.taskId);
+    if (task) {
+      if (outcome.kind === "completed" && session.stepId) {
+        const steps = state.steps.get(task.id) ?? [];
+        const step = steps.find((candidate) => candidate.id === session.stepId);
+        if (step) step.completedAt = nowIso();
+        const allDone = steps.length > 0 && steps.every((candidate) => candidate.completedAt);
+        task.status = allDone ? "done" : "ready";
+      } else if (task.status === "active") {
+        task.status = "ready";
+      }
+      task.updatedAt = nowIso();
+      emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+    }
+
+    if (!wasStarting && elapsed > 0) {
+      const kind: EvidenceKind =
+        outcome.kind === "completed"
+          ? "session_completed"
+          : outcome.kind === "partial"
+            ? "partial_progress"
+            : "stopped_here";
+      pushEvidence(
+        kind,
+        session.taskId,
+        Math.max(1, Math.round(elapsed / 60)),
+        outcome.note ?? null,
+      );
+    }
+
+    emitBar();
+    return clone(session);
+  },
+
+  async session_extend(raw) {
+    const session = state.sessions.get(String(raw.id));
+    if (!session) return fail("E002", "session");
+    const addMin = Number(raw.addMin) === 10 ? 10 : 5;
+    session.plannedSec = Math.min(21600, session.plannedSec + addMin * 60);
+    session.state = "running";
+    session.updatedAt = nowIso();
+    const meta = state.sessionMeta.get(session.id) ?? { pausedAccumMs: 0, pausedAt: null };
+    if (meta.pausedAt !== null) {
+      meta.pausedAccumMs += Date.now() - meta.pausedAt;
+      meta.pausedAt = null;
+    }
+    state.sessionMeta.set(session.id, meta);
+    emitBar();
+    return clone(session);
+  },
+
+  async session_active() {
+    if (!state.activeId) return null;
+    const session = state.sessions.get(state.activeId);
+    return session ? clone(session) : null;
+  },
+
+  async blocker_options(raw) {
+    const task = state.tasks.get(String(raw.taskId));
+    if (!task) return fail("E002", "task");
+    const plan = state.plans.get(localDateString());
+    const lowEnergy = plan ? plan.energy === "e1" || plan.energy === "e2" : false;
+    const big = (task.estMin ?? 0) > 25;
+    const vague = /(整理|准备|研究|搞定|处理)/.test(task.title);
+    const afraid = /(提交|发送|汇报|面试|交稿|发消息|联系)/.test(task.title);
+    const options: BlockerOption[] = (["too_big", "too_vague", "too_afraid", "no_energy"] as BlockerType[]).map(
+      (blocker) => ({
+        blocker,
+        label: BLOCKER_META[blocker].label,
+        hint: BLOCKER_META[blocker].hint,
+        suggested:
+          blocker === "too_big"
+            ? big
+              ? 0.82
+              : 0.2
+            : blocker === "too_vague"
+              ? vague
+                ? 0.74
+                : 0.18
+              : blocker === "too_afraid"
+                ? afraid
+                  ? 0.68
+                  : 0.15
+                : lowEnergy
+                  ? 0.8
+                  : 0.22,
+      }),
+    );
+    return options;
+  },
+
+  async blocker_apply(raw) {
+    const task = state.tasks.get(String(raw.taskId));
+    if (!task) return fail("E002", "task");
+    if (task.status === "done") return fail("E003", "这件已经完成了");
+    const blocker = (raw.blocker ?? "too_big") as BlockerType;
+    const copy = interventionFor(blocker);
+    return {
+      blocker,
+      action: copy.action,
+      rationale: copy.rationale,
+      estMin: copy.estMin,
+      sessionTemplate: copy.sessionTemplate,
+      alternatives: copy.alternatives,
+      inference: "rule" as const,
+    };
+  },
+
+  async plan_get(raw) {
+    const date = String(raw.date ?? localDateString());
+    const plan = state.plans.get(date);
+    return plan ? clone(plan) : null;
+  },
+
+  async plan_set_energy(raw) {
+    const date = String(raw.date ?? localDateString());
+    const level = (raw.level ?? "e3") as EnergyLevel;
+    const plan = ensurePlan(date);
+    plan.energy = level;
+    plan.capacityMin = planCapacity(level);
+    plan.updatedAt = nowIso();
+    emit(EVENTS.planChanged, clone(plan));
+    return clone(plan);
+  },
+
+  async plan_set_items(raw) {
+    const date = String(raw.date ?? localDateString());
+    const plan = ensurePlan(date);
+    const items = (raw.items ?? []) as PlanItemInput[];
+    plan.items = items.map((item) => ({
+      taskId: item.taskId,
+      bucket: item.bucket as Bucket,
+      plannedMin: normalizeEst(item.plannedMin),
+      movedFrom: null,
+      done: false,
+    }));
+    plan.doneCount = 0;
+    plan.updatedAt = nowIso();
+    for (const item of plan.items) {
+      const task = state.tasks.get(item.taskId);
+      if (task && (task.status === "ready" || task.status === "captured")) {
+        task.status = "scheduled";
+        task.updatedAt = plan.updatedAt;
+        emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+      }
+    }
+    emit(EVENTS.planChanged, clone(plan));
+    return clone(plan);
+  },
+
+  async plan_replan(raw) {
+    const date = String(raw.date ?? localDateString());
+    const level = (raw.newEnergy ?? "e3") as EnergyLevel;
+    const plan = state.plans.get(date);
+    const total = plan ? planTotal(plan) : 0;
+    const capacity = planCapacity(level);
+    const open = plan?.items.filter((item) => !item.done) ?? [];
+    const longest = [...open].sort((a, b) => b.plannedMin - a.plannedMin)[0];
+    const suggestion: PlanSuggestion = {
+      date,
+      energy: level,
+      capacityMin: capacity,
+      totalMin: total,
+      overCapacity: total > capacity * 1.2,
+      suggestions:
+        total > capacity * 1.2
+          ? ["把最长的一件留到明天", "只保留必须的那一件"]
+          : ["容量够用，按现在的顺序开始"],
+      deferTaskId: total > capacity * 1.2 ? (longest?.taskId ?? null) : null,
+    };
+    return suggestion;
+  },
+
+  async evidence_list(raw) {
+    const range = (raw.range ?? {}) as DateRange;
+    return state.evidence
+      .filter((event) => {
+        const day = localDateString(new Date(event.at));
+        return (!range.from || day >= range.from) && (!range.to || day <= range.to);
+      })
+      .sort((a, b) => parseTs(b.at) - parseTs(a.at))
+      .slice(0, 200)
+      .map(clone);
+  },
+
+  async review_day(raw) {
+    const date = String(raw.date ?? localDateString());
+    const events = state.evidence
+      .filter((event) => localDateString(new Date(event.at)) === date)
+      .sort((a, b) => parseTs(b.at) - parseTs(a.at));
+    const withMinutes = events.filter((event) => typeof event.minutes === "number" && event.minutes > 0);
+    const smallest = [...withMinutes].sort((a, b) => (a.minutes ?? 0) - (b.minutes ?? 0))[0] ?? null;
+    const plan = state.plans.get(date);
+    return {
+      date,
+      evidence: events.map(clone),
+      kindCount: events.length,
+      smallest: smallest ? clone(smallest) : null,
+      promptNext: null,
+      totalMinutes: withMinutes.reduce((sum, event) => sum + (event.minutes ?? 0), 0),
+      lowEnergy: plan ? plan.energy === "e1" || plan.energy === "e2" : false,
+    } satisfies DayReview;
+  },
+
+  async compassion_get(raw) {
+    const ctx = (raw.ctx ?? { tone: "gentle" }) as CompassionCtx;
+    const title = ctx.taskTitle ?? "这件事";
+    const withTitle = ctx.evidence?.note ? `「${ctx.evidence.note}」` : `「${title}」`;
+    const variants: Record<string, string[]> = {
+      gentle: [
+        `你今天在${withTitle}上花了力气，哪怕只有几分钟。很多人对这种任务都会这样。这已经比昨天多做了一点。要不要只做两分钟？`,
+        `你今天打开了${withTitle}，停在这里也算数。很多人都会在开始前卡住。要不要先写下第一行？`,
+      ],
+      neutral: [
+        `你今天碰了${withTitle}。很多人对这种事都会这样。可以先做两分钟看看。`,
+        `${withTitle}今天动了一点。这比昨天多做了一点。要不要只留一个最小动作？`,
+      ],
+      direct: [
+        `${withTitle}已经动了一点。很多人都会在这里停住。下一步只做两分钟。`,
+        `你今天写下了${withTitle}。先停在这里也可以。明天只留一个动作。`,
+      ],
+    };
+    const pool = variants[ctx.tone] ?? variants.gentle ?? [];
+    const text = pool[Math.floor(Math.random() * pool.length)] ?? pool[0] ?? "";
+    const tags: CompassionTag[] = ["fact", "common_humanity", "not_worse", "optional_next_step"];
+    const utterance: CompassionUtterance = {
+      structureTags: tags,
+      text,
+      mode: state.settings.cloudLlmEnabled && consentGranted("cloud_llm") ? "ai" : "rule",
+    };
+    return utterance;
+  },
+
+  async settings_get() {
+    return clone({
+      ...state.settings,
+      consents: Object.fromEntries(state.consents) as Partial<Record<ConsentId, ConsentState>>,
+      // 真实后端也会下发这一项；缺了它，前端拿不到版本就不会发 `consent_set`。
+      consentVersion: MOCK_CONSENT_VERSION,
+      deleteConfirmToken: MOCK_DELETE_TOKEN,
+    });
+  },
+
+  async settings_set(raw) {
+    const patch = (raw.patch ?? {}) as SettingsPatch;
+    if (typeof patch.fontScale === "number" && (patch.fontScale < 0.9 || patch.fontScale > 1.3)) {
+      return fail("E001", "字号缩放需在 0.9–1.3");
+    }
+    if (typeof patch.dayCloseTime === "string" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(patch.dayCloseTime)) {
+      return fail("E001", "日终时间需为 HH:MM");
+    }
+    state.settings = { ...state.settings, ...patch };
+    emit(EVENTS.settingsChanged, { keys: Object.keys(patch) });
+    emitBar();
+    return clone(state.settings);
+  },
+
+  async consent_set(raw) {
+    const consentId = raw.consentId as ConsentId;
+    const version = String(raw.version ?? MOCK_CONSENT_VERSION);
+    // 与真实后端同样校验版本：mock 一味放行会把「版本漂移」这类故障藏起来，
+    // 等到真机上才发现同意根本存不进去。
+    if (version !== MOCK_CONSENT_VERSION) return fail("E001", "consent version mismatch");
+    const granted = Boolean(raw.granted);
+    const existing = state.consents.get(consentId);
+    const next: ConsentState = {
+      consentId,
+      version,
+      granted,
+      grantedAt: granted ? nowIso() : (existing?.grantedAt ?? null),
+    };
+    state.consents.set(consentId, next);
+    if (consentId === "telemetry") state.settings.telemetryEnabled = granted;
+    // 与真实后端一致：同意状态是设置快照的一部分，授予/撤回都要让各窗口重载，
+    // 否则主窗仍按旧状态计算 allowCloud，AI 永远不生效。
+    emit(EVENTS.settingsChanged, { keys: ["consents"] });
+    return clone(next);
+  },
+
+  async privacy_export(raw) {
+    const dest = (raw.dest ?? { format: "json" }) as { format?: "json" | "markdown" };
+    const includeSensitive = Boolean(raw.includeSensitive);
+    const format = dest.format === "markdown" ? "markdown" : "json";
+    return {
+      path: `~/Downloads/adhd-export-${localDateString()}.${format === "markdown" ? "md" : "json"}`,
+      bytes: 24_576,
+      includesSensitive: includeSensitive,
+    };
+  },
+
+  async privacy_delete_all(raw) {
+    const confirm = (raw.confirm ?? {}) as { token?: string; scope?: string };
+    if (confirm.token !== MOCK_DELETE_TOKEN || confirm.scope !== "all") {
+      return fail("E001", "二次确认不完整");
+    }
+    resetState("empty");
+    // 与真实后端一致：带上 reason，让各窗口知道任务/计划都失效了。
+    emit(EVENTS.settingsChanged, { keys: ["*"], reason: "delete_all" });
+    emitBar();
+    return null;
+  },
+
+  async crisis_check(raw) {
+    const result = crisisCheck(String(raw.text ?? ""));
+    if (result.verdict === "refer") emit(EVENTS.crisisTriggered, { route: "referral" });
+    return result;
+  },
+
+  async bar_toggle(raw) {
+    const visible = Boolean(raw.visible);
+    state.settings.barVisible = visible;
+    emit(EVENTS.settingsChanged, { keys: ["barVisible"] });
+    emitBar();
+    return visible;
+  },
+
+  async window_show(raw) {
+    const label = raw.label as WindowLabel;
+    if (typeof console !== "undefined") {
+      console.debug(`[mock] window_show(${label})`);
+    }
+    // 与真实后端一致：带 handoff 就广播拆解请求，让主窗知道要拆哪一条。
+    const handoff = raw.handoff as { kind?: string; taskId?: string } | null | undefined;
+    if (handoff?.kind === "breakdown" && handoff.taskId) {
+      emit(EVENTS.breakdownRequested, { taskId: handoff.taskId });
+    }
+    return null;
+  },
+
+  async telemetry_event(raw) {
+    if (!state.settings.telemetryEnabled) return null;
+    state.telemetry.push({
+      name: String(raw.name ?? ""),
+      props: (raw.props ?? {}) as Record<string, unknown>,
+      at: nowIso(),
+    });
+    return null;
+  },
+};
+
+function commandDelay(command: IpcCommandName): number {
+  if (command === "crisis_check") return 4;
+  if (command === "capture_submit") return 18;
+  return 24;
+}
+
+export function createMockTransport(): Transport {
+  resetState("default");
+  return {
+    async invoke<T>(command: string, args: Args = {}): Promise<T> {
+      const handler = handlers[command as IpcCommandName];
+      if (!handler) return fail("E001", `未知命令 ${command}`);
+      await wait(commandDelay(command as IpcCommandName));
+      const result = await handler(args);
+      return result as T;
+    },
+    async listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+      return addListener(event, handler as (payload: unknown) => void);
+    },
+  };
+}
+
+/** 仅预览页使用：切换种子场景（会话计时、空数据、已有计划等）。 */
+export function mockPreset(preset: Preset): void {
+  resetState(preset);
+}
+
+export type MockPresetName = Preset;
+
+/** 供预览页读取当前任务，构造场景时的辅助。 */
+export function mockPrimaryTaskId(): string | null {
+  return state.primaryTaskId;
+}

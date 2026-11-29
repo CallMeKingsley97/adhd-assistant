@@ -1,0 +1,105 @@
+import { Heart } from "lucide-react";
+import { useState } from "react";
+
+import { AiBadge } from "../../components/ai-badge";
+import { Button } from "../../components/ui/button";
+import { Card } from "../../components/ui/card";
+import { COMPASSION_TAG_LABEL, EVIDENCE_META, LOW_ENERGY_ENOUGH_COPY } from "../../lib/domain";
+import { errorMessage } from "../../lib/errors";
+import type { CompassionUtterance, DayReview } from "../../lib/ipc";
+import { ipc } from "../../lib/ipc";
+import { useSettingsStore } from "../../store/settings.store";
+
+/** 回看今天：只陈述事实；“说点有用的”给出可选下一步，不做评价。 */
+export function DayReviewCard({ review }: { review: DayReview }) {
+  const settings = useSettingsStore((state) => state.settings);
+  const [utterance, setUtterance] = useState<CompassionUtterance | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function ask(): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await ipc.compassionGet({
+        tone: settings?.tone ?? "gentle",
+        evidence: review.smallest ?? review.evidence[0] ?? null,
+        taskTitle: null,
+      });
+      setUtterance(result);
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const smallestLabel = review.smallest
+    ? review.smallest.note?.trim() || EVIDENCE_META[review.smallest.kind].label
+    : null;
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-center gap-2">
+        <Heart size={18} aria-hidden className="text-ink-2" />
+        <h2 className="t-h2 text-ink">回看今天</h2>
+      </div>
+
+      {review.lowEnergy ? (
+        <p className="t-body mt-3 text-ink">{LOW_ENERGY_ENOUGH_COPY}</p>
+      ) : (
+        <p className="t-caption mt-2 text-ink-3">只记录发生了什么，不比较多少。</p>
+      )}
+
+      <dl className="mt-3 divide-y divide-line">
+        <div className="flex items-baseline justify-between gap-3 py-2.5">
+          <dt className="t-caption text-ink-3">今天做了</dt>
+          <dd className="num t-body-strong text-ink">{review.kindCount} 件</dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 py-2.5">
+          <dt className="t-caption text-ink-3">其中最小的一件</dt>
+          <dd className="min-w-0 truncate t-caption text-ink">
+            {smallestLabel ?? "今天还没有记录"}
+            {review.smallest?.minutes ? (
+              <span className="num"> · {review.smallest.minutes} 分钟</span>
+            ) : null}
+          </dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 py-2.5">
+          <dt className="t-caption text-ink-3">明天想留一件什么</dt>
+          <dd className="min-w-0 truncate t-caption text-ink-2">
+            {review.promptNext?.trim() || "可以先空着"}
+          </dd>
+        </div>
+      </dl>
+
+      <div className="mt-4 flex items-center gap-2">
+        <Button variant="primary" disabled={busy} onClick={() => void ask()}>
+          {utterance ? "再说一句" : "说点有用的"}
+        </Button>
+        {utterance ? <AiBadge mode={utterance.mode} /> : null}
+      </div>
+
+      {error ? (
+        <p role="alert" className="t-caption mt-2 text-ink">
+          {error}
+        </p>
+      ) : null}
+
+      {utterance ? (
+        <div
+          aria-live="polite"
+          className="anim-result mt-4 rounded-control border border-line bg-sunken p-4"
+        >
+          <p className="t-body text-ink">{utterance.text}</p>
+          <p className="t-micro mt-2 text-ink-3">
+            {utterance.structureTags
+              .map((tag) => COMPASSION_TAG_LABEL[tag] ?? tag)
+              .join(" · ")}
+          </p>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
