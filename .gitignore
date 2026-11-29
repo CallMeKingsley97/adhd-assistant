@@ -36,3 +36,8 @@ artifacts/**/draft.json
 
 # 工具缓存（CodeGraph / MCP 索引，不属于产品代码）
 .codegraph/
+
+.claude/
+
+.devflow/
+

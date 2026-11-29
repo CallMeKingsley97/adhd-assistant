@@ -15,9 +15,20 @@ uuid.workspace = true
 rusqlite.workspace = true
 aes-gcm.workspace = true
 sha2.workspace = true
-keyring.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+# keyring 3.x 默认不启用任何原生后端，会退回内存 mock：
+# 主密钥看似写入成功，重启后即丢失，历史密文全部解不开。
+# 必须按平台显式启用真实的钥匙串。
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(all(not(target_os = "macos"), not(target_os = "windows")))'.dependencies]
+keyring = "3"
 
 [dev-dependencies]
 tempfile = "3"
