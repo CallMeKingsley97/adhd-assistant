@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-14
+          - platform: macos-latest
             label: macOS (Apple Silicon)
             target: aarch64-apple-darwin
             bundles: app,dmg
@@ -31,6 +31,13 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Verify Apple Silicon runner
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          arch="$(uname -m)"
+          echo "runner arch: $arch"
+          test "$arch" = "arm64"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
