@@ -1,38 +1,40 @@
-# ADHD 卡点救援
+# ADHD Focus Rescue
 
-桌面端的「卡点救援」工具：在不知所措的那一刻，帮你把任务拆成可以立刻做的下一步，并陪你把这几分钟走完。
+ADHD Focus Rescue is a desktop tool for moments when a task feels stuck. It helps turn an overwhelming thought into one small, immediately actionable next step—and supports you while you work on it.
 
-不是日程表，也不是打卡器。没有红色失败态、没有连续天数、没有完成率。
+It is not a calendar or a habit tracker. There are no failure states, streaks, or completion rates.
 
-## 能力（MVP）
+[简体中文](README.zh-CN.md)
 
-- **捕获 + 拆解**：全局热键记下一个念头，规则引擎 <50ms 给出第一步；AI 可选增强。
-- **专注计时**：主窗与悬浮条计时，暂停/继续/延长；所有结束方式都计入正向证据。
-- **卡点解药**：太大事、太模糊、太害怕、没力气——按卡点给一个很小的动作。
-- **每日计划与能量适配**：按当天能量规划，超容量只提示、不阻断。
-- **自我关怀与证据回顾**：用具体事实代替评价，回看“我实际做了什么”。
+## Features
 
-数据全部留在本机：SQLite + 系统钥匙串加密。云端 AI 默认需要单独同意，发送前会遮蔽链接、邮箱、手机号与证件号。
+- **Capture and break down** — Save a thought with a global shortcut. The local rules engine returns a first step in under 50 ms; optional AI can improve it.
+- **Focus timer** — Start, pause, resume, or extend a session from the main window or floating bar. Every way of finishing can record positive evidence.
+- **Getting unstuck** — Get one small, practical action when a task feels too large, vague, intimidating, or difficult to start.
+- **Energy-aware daily planning** — Plan around the time and energy you have. Going over capacity prompts a review but does not block you.
+- **Evidence and reflection** — Review what actually happened using concrete facts rather than performance scores.
 
-## 技术栈
+Your data stays on your device in SQLite and the system keychain. Cloud AI is optional, requires separate consent, and redacts URLs, email addresses, phone numbers, and ID numbers before sending.
 
-- 桌面壳：Tauri 2（四窗口：main / capture / bar / settings）
-- 前端：React 19 + TypeScript + Tailwind CSS 4 + Zustand
-- 后端：Rust workspace（domain / store / intelligence / shell / src-tauri）
+## Tech stack
 
-## 本地开发
+- Desktop shell: Tauri 2 (main, capture, floating bar, and settings windows)
+- Frontend: React 19, TypeScript, Tailwind CSS 4, and Zustand
+- Backend: Rust workspace (domain, store, intelligence, shell, and Tauri app)
+
+## Development
+
+Requirements: Node.js 20.19+, pnpm 10, and Rust 1.95 (see `rust-toolchain.toml`).
 
 ```bash
 pnpm install
-pnpm dev            # 浏览器 + mock 传输层
-pnpm tauri dev      # 真实桌面壳
+pnpm dev            # Browser with mock transport
+pnpm tauri dev      # Native desktop app
 ```
 
-要求：Node ≥ 20.19、pnpm 10、Rust 1.95（见 `rust-toolchain.toml`）。
+### Optional cloud AI
 
-### 可选：接入云端 AI
-
-AI 增强是可选项，不配置时规则模式完整可用。配置通过环境变量注入（密钥不落盘、不进日志）：
+The local rules engine works without AI configuration. To enable an AI provider, set these environment variables; credentials are not persisted to disk or logs:
 
 ```bash
 export ADHD_LLM_BASE_URL="https://your-endpoint/v1"
@@ -40,37 +42,39 @@ export ADHD_LLM_MODEL="your-model"
 export ADHD_LLM_API_KEY="..."
 ```
 
-还需在设置页打开云端开关，并单独同意「云端 LLM」。
+Then enable cloud AI in Settings and grant separate consent for the cloud LLM.
 
-## 验证
+## Validation
 
 ```bash
-cargo test --workspace          # 351 passed
+cargo test --workspace
 cargo check --workspace --all-targets
 pnpm typecheck && pnpm lint
 pnpm build
 ```
 
-## 打包与发布
+## Build and release
 
-本地打包：
-
-```bash
-pnpm tauri build --bundles app,dmg                      # macOS
-pnpm tauri build --bundles msi,nsis                     # Windows
-```
-
-CI 发布：推送 `v*` 标签（或在 Actions 里手动触发 `Release`）会构建并发布安装包：
+Build locally:
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+pnpm tauri build --bundles app,dmg     # macOS
+pnpm tauri build --bundles msi,nsis    # Windows
 ```
 
-- macOS：`aarch64-apple-darwin`（Apple Silicon），产出 `.dmg`
-- Windows：`x86_64-pc-windows-msvc`，产出 `.msi` 与 NSIS `.exe`
+Push a `v*` tag or manually run the **Release** GitHub Actions workflow to build and publish installers:
 
-当前构建**未签名**：macOS 首次打开需右键 →「打开」；Windows SmartScreen 需「更多信息 → 仍要运行」。
+```bash
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
 
-## 许可证
+- macOS: `aarch64-apple-darwin` (Apple Silicon), producing a `.dmg`.
+- Windows: `x86_64-pc-windows-msvc`, producing an `.msi` and NSIS `.exe` installer.
 
-MIT，见 `LICENSE`。
+> **macOS security notice:** Current macOS builds are not signed with an Apple Developer ID or notarized. Gatekeeper may block them with an “app is damaged” warning. Right-click → Open may not bypass this warning. Do not disable Gatekeeper; use a signed and notarized build instead.
+
+> **Windows security notice:** Builds are unsigned. SmartScreen may show a warning before installation.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

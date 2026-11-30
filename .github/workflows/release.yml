@@ -70,17 +70,17 @@ jobs:
           tauriScript: pnpm tauri
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
           tagName: v__VERSION__
-          releaseName: "ADHD 卡点救援 v__VERSION__"
+          releaseName: "ADHD Focus Rescue v__VERSION__"
           releaseBody: |
-            ADHD 卡点救援 v0.2.0：全新工作区视觉与导航体验，重点聚焦下一步行动；切换页面时会自动收起捕获浮窗和未完成面板。
+            This release introduces a redesigned workspace focused on the next actionable step. Capture and unfinished task overlays now close automatically when you switch pages.
 
-            **安装包**
-            - macOS：`.dmg`，仅支持 Apple Silicon（M 系列）。未签名/未公证，首次打开需右键 →「打开」。
-            - Windows：`.msi` / `.exe`（NSIS 安装器），未签名，SmartScreen 可能提示「更多信息 → 仍要运行」。
+            **Downloads**
+            - macOS: `.dmg` for Apple Silicon only. Unsigned and not notarized; see the README for the security warning.
+            - Windows: `.msi` / `.exe` (NSIS installer), unsigned; SmartScreen may show a warning.
 
-            **说明**
-            - 数据全部保存在本机（SQLite + 系统钥匙串加密），不上传。
-            - AI 增强默认关闭；需要时通过 `ADHD_LLM_BASE_URL` / `ADHD_LLM_MODEL` / `ADHD_LLM_API_KEY` 环境变量接入。
-            - 没有红点、没有连续打卡、没有完成率——这里只记录你实际做了什么。
+            **Privacy and AI**
+            - Data stays on your device in SQLite and the system keychain.
+            - AI enhancement is optional and disabled by default. Configure it with `ADHD_LLM_BASE_URL`, `ADHD_LLM_MODEL`, and `ADHD_LLM_API_KEY`.
+            - No streaks, failure states, or completion rates—only a record of what you actually did.
           releaseDraft: false
           prerelease: false

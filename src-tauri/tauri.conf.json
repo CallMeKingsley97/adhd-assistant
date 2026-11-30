@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ADHD 卡点救援",
+  "productName": "ADHD Focus Rescue",
   "version": "0.2.0",
   "identifier": "com.adhdrescue.app",
   "build": {
