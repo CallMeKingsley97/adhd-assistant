@@ -15,6 +15,8 @@ const SPECS: Record<WindowLabel, WindowSpec> = {
   settings: { path: "/settings.html", width: 720, height: 640 },
 };
 
+const browserWindows: Partial<Record<WindowLabel, Window>> = {};
+
 export async function openWindow(label: WindowLabel): Promise<void> {
   if (isTauriRuntime()) {
     await ipc.windowShow(label);
@@ -22,7 +24,26 @@ export async function openWindow(label: WindowLabel): Promise<void> {
   }
   const spec = SPECS[label];
   const features = `popup=yes,width=${spec.width},height=${spec.height}`;
-  window.open(spec.path, `adhd-${label}`, features);
+  const popup = window.open(spec.path, `adhd-${label}`, features);
+  if (popup) browserWindows[label] = popup;
+}
+
+/** 隐藏应用窗口；浏览器演示关闭对应弹出页。 */
+export async function hideWindow(label: WindowLabel): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      const { Window } = await import("@tauri-apps/api/window");
+      const target = await Window.getByLabel(label);
+      await target?.hide();
+    } catch {
+      // 窗口可能尚未创建或已关闭；隐藏失败不影响页面切换。
+    }
+    return;
+  }
+
+  const popup = browserWindows[label];
+  if (popup && !popup.closed) popup.close();
+  delete browserWindows[label];
 }
 
 /** 浏览器演示：捕获窗提交后无法与主窗口共享内存后端，用查询参数交接。 */

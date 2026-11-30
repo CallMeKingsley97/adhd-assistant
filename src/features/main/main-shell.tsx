@@ -7,7 +7,7 @@ import { cn } from "../../components/ui/cn";
 import { EVENTS, useAppEvent } from "../../lib/events";
 import { errorMessage } from "../../lib/errors";
 import type { Task } from "../../lib/ipc";
-import { openWindow } from "../../lib/windows";
+import { hideWindow, openWindow } from "../../lib/windows";
 import { useSessionStore } from "../../store/session.store";
 import { useTasksStore } from "../../store/tasks.store";
 import { useUiStore } from "../../store/ui.store";
@@ -109,6 +109,13 @@ export function MainShell({ initialTab = "today", initialOverlay = null, embedde
     setBlockerTask(task);
   }
 
+  function selectTab(nextTab: Tab): void {
+    setTab(nextTab);
+    void hideWindow("capture");
+    setBreakdownTask(null);
+    setBlockerTask(null);
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-canvas text-ink">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-5">
@@ -119,7 +126,7 @@ export function MainShell({ initialTab = "today", initialOverlay = null, embedde
               type="button"
               role="tab"
               aria-selected={tab === item.value}
-              onClick={() => setTab(item.value)}
+              onClick={() => selectTab(item.value)}
               className={cn(
                 "h-full border-b-2 px-1 t-body-strong transition-colors",
                 tab === item.value
@@ -136,7 +143,15 @@ export function MainShell({ initialTab = "today", initialOverlay = null, embedde
             <PenLine size={15} aria-hidden />
             记一条
           </Button>
-          <IconButton label="打开设置" onClick={() => void openWindow("settings")}>
+          <IconButton
+            label="打开设置"
+            onClick={() => {
+              void hideWindow("capture");
+              setBreakdownTask(null);
+              setBlockerTask(null);
+              void openWindow("settings");
+            }}
+          >
             <Settings size={18} aria-hidden />
           </IconButton>
         </div>
