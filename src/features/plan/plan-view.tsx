@@ -1,4 +1,4 @@
-import { Check, Play } from "lucide-react";
+import { CalendarDays, Check, Clock3, Play } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -234,9 +234,9 @@ export function PlanView({ onStarted }: PlanViewProps) {
     <div className="workspace-page mx-auto flex w-full max-w-[60rem] flex-col gap-5">
       {resolvedStage === "energy" ? (
         <Card className="overflow-hidden p-0">
-          <div className="bg-action-soft px-5 py-5 sm:px-7">
-            <p className="eyebrow text-action">DAILY RHYTHM · 01</p>
-            <h1 className="editorial-title mt-1 text-ink">今天有多少力气？</h1>
+          <div className="bg-action-soft px-5 py-4 sm:px-7">
+            <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> 今日计划 · 01</p>
+            <h1 className="plan-page-title mt-1 text-ink">今天有多少力气？</h1>
             <p className="t-body mt-2 text-ink-2">按能拿出的时间安排，不按应该做多少。</p>
           </div>
           <div className="mt-4">
@@ -266,83 +266,114 @@ export function PlanView({ onStarted }: PlanViewProps) {
 
       {resolvedStage === "pick" ? (
         <Card className="overflow-hidden p-0">
-          <div className="bg-action-soft px-5 py-5 sm:px-7">
-            <p className="eyebrow text-action">DAILY RHYTHM · 02</p>
-            <h1 className="editorial-title mt-1 text-ink">今天想安排哪几件？</h1>
-            <p className="t-body mt-2 text-ink-2">
-              只列出最近的几件；选不下的时候，留一件也可以。
+          <div className="bg-action-soft px-5 py-4 sm:px-7">
+            <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> 今日计划 · 02</p>
+            <h1 className="plan-page-title mt-1 text-ink">今天想安排哪几件？</h1>
+            <p className="t-caption mt-1.5 text-ink-2">
+              挑几件最想留给今天的事；选不下时，留一件也可以。
             </p>
           </div>
 
           {candidates.length === 0 ? (
             <EmptyState text="现在没有可以安排的任务。" className="py-6" />
           ) : (
-            <ul className="mt-3 divide-y divide-line">
+            <ul className="grid list-none gap-2.5 px-5 py-4 sm:px-7">
               {candidates.map((task) => {
                 const item = picked[task.id];
                 const active = Boolean(item);
                 return (
-                  <li key={task.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
-                    <button
-                      type="button"
-                      aria-pressed={active}
-                      aria-label={`安排「${task.title}」`}
-                      disabled={busy}
-                      onClick={() => toggle(task)}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
-                    >
-                      <span
-                        className={cn(
-                          "flex h-5 w-5 items-center justify-center rounded border",
-                          active
-                            ? "border-ink bg-ink text-[var(--bg-canvas)]"
-                            : "border-line-strong bg-surface",
-                        )}
-                      >
-                        {active ? <Check size={13} aria-hidden /> : null}
-                      </span>
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <p className="t-body-strong truncate text-ink">{task.title}</p>
-                      <p className="num t-micro text-ink-3">约 {defaultMinutes(task)} 分钟</p>
-                    </div>
-                    {item ? (
-                      <Select
-                        className="w-24"
-                        aria-label={`「${task.title}」预计分钟`}
-                        value={String(item.plannedMin)}
+                  <li
+                    key={task.id}
+                    className={cn(
+                      "rounded-card border p-3.5 transition-colors",
+                      active
+                        ? "border-action/40 bg-action-soft/50"
+                        : "border-line bg-surface hover:bg-bg-rail",
+                      busy && "opacity-60",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <button
+                        type="button"
+                        aria-pressed={active}
+                        aria-label={`${active ? "从今日计划移除" : "安排到今天"}：「${task.title}」`}
                         disabled={busy}
-                        onChange={(event) =>
-                          updatePicked(task.id, { plannedMin: Number(event.target.value) })
-                        }
+                        onClick={() => toggle(task)}
+                        className="grid size-10 shrink-0 place-items-center rounded-control focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
                       >
-                        {EST_MIN_TIERS.map((tier) => (
-                          <option key={tier} value={tier}>
-                            {tier} 分钟
-                          </option>
-                        ))}
-                      </Select>
-                    ) : null}
+                        <span
+                          className={cn(
+                            "grid size-6 place-items-center rounded-[0.45rem] border transition-colors",
+                            active
+                              ? "border-action bg-action text-[var(--action-fg)]"
+                              : "border-line-strong bg-surface text-transparent",
+                          )}
+                        >
+                          <Check size={14} aria-hidden />
+                        </span>
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate t-body-strong text-ink">{task.title}</p>
+                        <p className="mt-0.5 inline-flex items-center gap-1.5 t-micro text-ink-3">
+                          <Clock3 size={12} aria-hidden />
+                          大约 {defaultMinutes(task)} 分钟
+                        </p>
+                      </div>
+                      {!active ? (
+                        <span className="shrink-0 rounded-pill border border-line px-2.5 py-1 t-micro text-ink-3">
+                          可安排
+                        </span>
+                      ) : null}
+                    </div>
+
                     {item ? (
-                      <div className="flex w-full gap-1 pl-12">
-                        {BUCKET_ORDER.map((bucket) => (
-                          <button
-                            key={bucket}
-                            type="button"
-                            aria-pressed={item.bucket === bucket}
-                            disabled={busy}
-                            onClick={() => updatePicked(task.id, { bucket })}
-                            title={BUCKET_META[bucket].hint}
-                            className={cn(
-                              "h-9 rounded-chip border px-2.5 t-micro transition-colors",
-                              item.bucket === bucket
-                                ? "border-ink bg-sunken text-ink"
-                                : "border-line bg-surface text-ink-2 hover:bg-sunken",
-                            )}
+                      <div className="mt-3 grid gap-3 border-t border-action/15 pt-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                        <fieldset className="min-w-0">
+                          <legend className="mb-1.5 t-micro text-ink-2">这件事对今天来说</legend>
+                          <div className="flex flex-wrap gap-1.5">
+                            {BUCKET_ORDER.map((bucket) => (
+                              <button
+                                key={bucket}
+                                type="button"
+                                aria-pressed={item.bucket === bucket}
+                                disabled={busy}
+                                onClick={() => updatePicked(task.id, { bucket })}
+                                title={BUCKET_META[bucket].hint}
+                                className={cn(
+                                  "min-h-9 rounded-control border px-3 t-caption transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
+                                  item.bucket === bucket
+                                    ? "border-action bg-action text-[var(--action-fg)]"
+                                    : "border-line bg-surface text-ink-2 hover:bg-bg-rail",
+                                )}
+                              >
+                                {BUCKET_META[bucket].label}
+                              </button>
+                            ))}
+                          </div>
+                        </fieldset>
+                        <div className="w-full sm:w-40">
+                          <label
+                            htmlFor={`planned-min-${task.id}`}
+                            className="mb-1.5 block t-micro text-ink-2"
                           >
-                            {BUCKET_META[bucket].label}
-                          </button>
-                        ))}
+                            预留时间
+                          </label>
+                          <Select
+                            id={`planned-min-${task.id}`}
+                            className="h-10 w-full border-line-strong bg-surface px-2.5 t-caption"
+                            value={String(item.plannedMin)}
+                            disabled={busy}
+                            onChange={(event) =>
+                              updatePicked(task.id, { plannedMin: Number(event.target.value) })
+                            }
+                          >
+                            {EST_MIN_TIERS.map((tier) => (
+                              <option key={tier} value={tier}>
+                                {tier} 分钟
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
                       </div>
                     ) : null}
                   </li>
@@ -351,7 +382,7 @@ export function PlanView({ onStarted }: PlanViewProps) {
             </ul>
           )}
 
-          <div className="mt-4 flex items-center justify-between border-t border-line px-5 pt-3 sm:px-7">
+          <div className="mx-5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line py-3 sm:mx-7">
             <p className="num t-caption text-ink-2">
               已选 {selected.length} 件 · 约 {total} 分钟
             </p>
@@ -362,7 +393,7 @@ export function PlanView({ onStarted }: PlanViewProps) {
           ) : null}
           {errorLine}
 
-          <div className="mt-4 flex items-center justify-between border-t border-line px-5 py-4 sm:px-7">
+          <div className="mt-2 flex items-center justify-between border-t border-line px-5 py-4 sm:px-7">
             <Button
               variant="ghost"
               disabled={busy}
@@ -389,8 +420,8 @@ export function PlanView({ onStarted }: PlanViewProps) {
         <Card className="overflow-hidden p-0">
           <div className="flex flex-wrap items-start justify-between gap-3 bg-action-soft px-5 py-5 sm:px-7">
             <div>
-              <p className="eyebrow text-action">DAILY RHYTHM · OVERVIEW</p>
-              <h1 className="editorial-title mt-1 text-ink">今天的安排</h1>
+              <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> 今日计划</p>
+              <h1 className="plan-page-title mt-1 text-ink">今天的安排</h1>
               <p className="num t-caption mt-1 text-ink-2">
                 {energyMeta(plan.energy).label} · 容量约 {plan.capacityMin} 分钟
               </p>

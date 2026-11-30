@@ -21,7 +21,7 @@
   "common.save": "Save",
   "common.close": "Close",
   "common.loading": "Sorting…",
-  "capture.placeholder": "Drop it here first…",
+  "capture.placeholder": "Capture a thought…",
   "capture.tooShort": "Two more characters and it can go in.",
   "capture.draftSaved": "Draft saved. It will be here next time.",
   "capture.savedToInbox": "Moved to the inbox.",

@@ -1,11 +1,12 @@
-import { Archive, CornerDownLeft, ListTree, PenLine, Play } from "lucide-react";
+import { Archive, CornerDownLeft, ListTree, PenLine, Play, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { AiBadge } from "../../components/ai-badge";
 import { CrisisCard } from "../../components/crisis-card";
 import { PrivacyNotice } from "../../components/privacy-notice";
 import { Button } from "../../components/ui/button";
-import { FloatingCard } from "../../components/ui/card";
+import { Card } from "../../components/ui/card";
+import { IconButton } from "../../components/ui/icon-button";
 import { Kbd } from "../../components/ui/kbd";
 import {
   consentIdFromError,
@@ -19,6 +20,8 @@ import { t } from "../../lib/i18n";
 import {
   CAPTURE_HEIGHT,
   closeCurrentWindow,
+  hideWindow,
+  isBrowserDemo,
   moveToMain,
   setCaptureHeight,
 } from "../../lib/windows";
@@ -177,7 +180,37 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
     setStage("input");
     setResult(null);
     setText("");
-    closeCurrentWindow();
+    if (isBrowserDemo()) closeCurrentWindow();
+    else await hideWindow("capture");
+  }
+
+  async function dismissCapture(): Promise<void> {
+    if (isPreview) {
+      previewHint();
+      return;
+    }
+
+    if (stage === "result") {
+      setStage("input");
+      setResult(null);
+      setText("");
+      await setCaptureHeight(CAPTURE_HEIGHT.input);
+      if (isBrowserDemo()) closeCurrentWindow();
+      else await hideWindow("capture");
+      return;
+    }
+
+    const value = text.trim();
+    if (value) {
+      try {
+        await ipc.captureDraftSave({ text: value, updatedAt: new Date().toISOString() });
+      } catch {
+        // 保存失败不阻止关闭。
+      }
+    }
+
+    if (isBrowserDemo()) closeCurrentWindow();
+    else await hideWindow("capture");
   }
 
   async function handleEscape(): Promise<void> {
@@ -199,7 +232,8 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
     } catch {
       // 草稿保存失败不阻塞关闭。
     }
-    closeCurrentWindow();
+    if (isBrowserDemo()) closeCurrentWindow();
+    else await hideWindow("capture");
   }
 
   function handleRootKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
@@ -244,50 +278,67 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
 
   return (
     <div className="anim-capture" onKeyDown={handleRootKeyDown}>
-      <FloatingCard className="w-full overflow-hidden">
+      <Card className="w-full overflow-hidden shadow-float">
         {stage === "input" ? (
-          <div className="flex h-16 items-center gap-2.5 px-3">
-            <PenLine size={17} aria-hidden className="shrink-0 text-ink-3" />
-            <input
-              ref={inputRef}
-              value={text}
-              disabled={busy}
-              aria-label="记下脑中这件事"
-              placeholder={t("capture.placeholder")}
-              className="h-full min-w-0 flex-1 border-0 bg-transparent t-body text-ink placeholder:text-ink-3 focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-inset"
-              onChange={(event) => {
-                setText(event.target.value);
-                setError(null);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  void submit();
-                }
-              }}
-            />
-            <PrivacyNotice compact className="hidden min-[470px]:flex" />
-            <Button
-              variant="primary"
-              size="sm"
+          <div className="flex h-[62px] items-center gap-3 px-2.5">
+            <label className="flex h-[44px] min-w-0 flex-1 cursor-text items-center gap-2.5 rounded-control px-2 focus-within:bg-canvas focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-focus-ring">
+              <span className="grid size-7 shrink-0 place-items-center rounded-chip bg-action-soft text-action">
+                <PenLine size={15} aria-hidden />
+              </span>
+              <span className="sr-only">记下脑中这件事</span>
+              <input
+                ref={inputRef}
+                value={text}
+                disabled={busy}
+                placeholder={t("capture.placeholder")}
+                className="h-full min-w-0 flex-1 border-0 bg-transparent t-body text-ink caret-action outline-none placeholder:text-ink-3"
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void submit();
+                  }
+                }}
+              />
+            </label>
+            <PrivacyNotice compact className="hidden shrink-0 min-[470px]:flex" />
+            <IconButton
+              label={text.trim() ? "保存草稿并关闭" : "关闭记一条"}
+              onClick={() => void dismissCapture()}
+              className="h-11 w-10"
+            >
+              <X size={17} aria-hidden />
+            </IconButton>
+            <button
+              type="button"
               disabled={busy || text.trim().length < 2}
               onClick={() => void submit()}
-              className="shrink-0"
+              className="inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-control bg-action px-3 t-caption whitespace-nowrap text-[var(--action-fg)] transition-colors enabled:hover:bg-action-hover disabled:bg-sunken disabled:text-ink-3"
             >
               <CornerDownLeft size={15} aria-hidden />
               记下
-            </Button>
+            </button>
           </div>
         ) : null}
 
         {stage === "result" && parsed ? (
-        <div className="bg-bg-rail px-3 py-3">
+          <div className="bg-bg-rail px-3 py-3">
             <div className="flex items-center gap-2">
               <p className="t-body-strong min-w-0 truncate text-ink">{parsed.title}</p>
               <AiBadge mode={parsed.inference} />
               <span className="num ml-auto shrink-0 t-micro text-ink-3">
                 约 {parsed.nextStep.estMin} 分钟
               </span>
+              <IconButton
+                label="关闭，任务已收进待处理箱"
+                onClick={() => void dismissCapture()}
+                className="h-9 w-9"
+              >
+                <X size={16} aria-hidden />
+              </IconButton>
             </div>
             <p className="t-micro mt-0.5 min-w-0 truncate text-ink-2">{parsed.nextStep.action}</p>
             <div className="mt-2 grid grid-cols-3 gap-2">
@@ -331,7 +382,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
             {error}
           </p>
         ) : null}
-      </FloatingCard>
+      </Card>
     </div>
   );
 }

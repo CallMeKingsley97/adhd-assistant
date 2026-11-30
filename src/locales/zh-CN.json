@@ -21,7 +21,7 @@
   "common.save": "保存",
   "common.close": "关闭",
   "common.loading": "正在整理…",
-  "capture.placeholder": "想到什么，先扔进来…",
+  "capture.placeholder": "先记下一个念头…",
   "capture.tooShort": "再多两个字就能扔进来了。",
   "capture.draftSaved": "草稿已存，下次打开还在。",
   "capture.savedToInbox": "放进待处理箱了。",

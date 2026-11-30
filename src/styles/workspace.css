@@ -77,6 +77,14 @@
     overflow-wrap: anywhere;
   }
 
+  .plan-page-title {
+    font-family: var(--font-editorial);
+    font-size: clamp(1.7rem, 3.4vw, 2.5rem);
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
   .eyebrow {
     font: 600 0.6875rem/1.5 var(--font-mono);
     letter-spacing: 0.12em;

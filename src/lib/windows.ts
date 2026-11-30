@@ -92,7 +92,7 @@ export async function moveToMain(demo: Record<string, string> = {}): Promise<voi
   const handoff = demo.taskId ? ({ kind: "breakdown", taskId: demo.taskId } as const) : null;
   if (isTauriRuntime()) {
     await ipc.windowShow("main", handoff);
-    closeCurrentWindow();
+    await hideWindow("capture");
     return;
   }
   browserHandoff(demo);
