@@ -1,11 +1,8 @@
-import { CircleHelp, ListTree, Play, RefreshCw } from "lucide-react";
+import { ArrowRight, CircleHelp, ListTree, Play, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { AiBadge } from "../../components/ai-badge";
 import { Button } from "../../components/ui/button";
-import { Card } from "../../components/ui/card";
-import { EmptyState } from "../../components/ui/empty-state";
-import { Kbd } from "../../components/ui/kbd";
 import { errorMessage } from "../../lib/errors";
 import type { Task } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
@@ -47,14 +44,26 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
 
   if (!task) {
     return (
-      <EmptyState
-        text="现在没有要做的事。想记一条时，随时按快捷键。"
-        action={
-          <Button variant="secondary" onClick={() => void openWindow("capture")}>
-            记一条
-          </Button>
-        }
-      />
+      <div className="spotlight spotlight-orbit min-h-[24rem] items-start justify-center">
+          <span className="spotlight-label eyebrow">
+            <Sparkles size={14} aria-hidden />
+            这里留给你
+          </span>
+        <h2 className="editorial-title mt-5 max-w-xl text-spotlight-ink">
+          空一点，也是一种很好的开始。
+        </h2>
+        <p className="spotlight-muted t-body mt-3 max-w-md">
+          没有待办需要追赶。愿意的话，记下一件此刻放在心上的事。
+        </p>
+        <Button
+          variant="spotlight"
+          className="mt-7 h-12 px-5"
+          onClick={() => void openWindow("capture")}
+        >
+          记下一件事
+          <ArrowRight size={16} aria-hidden />
+        </Button>
+      </div>
     );
   }
 
@@ -77,67 +86,72 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[42rem] flex-col gap-3">
-      <div className="flex items-baseline justify-between">
-        <p className="t-caption text-ink-3">下一件</p>
-        {lowEnergy ? <p className="t-micro text-ink-3">{LOW_ENERGY_HINT_COPY}</p> : null}
-      </div>
-
-      <Card className="p-7">
-        <div className="flex items-start gap-2">
-          <h1 className="t-h1 min-w-0 flex-1 text-ink">{task.title}</h1>
+    <div className="flex w-full flex-col gap-3">
+      <article className="spotlight spotlight-orbit gap-5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="spotlight-label eyebrow">
+            <Sparkles size={14} aria-hidden />
+            下一步 · 只看眼前
+          </span>
           {task.inference ? <AiBadge mode={task.inference} /> : null}
         </div>
 
+        <h2 className="editorial-title text-spotlight-ink">{task.title}</h2>
+
         {nextStep ? (
-          <div className="mt-5 rounded-control border border-line bg-sunken p-4">
-            <p className="t-micro text-ink-3">下一步</p>
-            <p className="t-h2 mt-1 text-ink">{nextStep.action}</p>
+          <div className="spotlight-step">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="eyebrow spotlight-muted">先从这里开始</p>
+              <span className="num t-micro spotlight-label">约 {nextStep.estMin} 分钟</span>
+            </div>
+            <p className="t-h2 mt-2 text-spotlight-ink">{nextStep.action}</p>
             {nextStep.doneWhen ? (
-              <p className="t-caption mt-1.5 text-ink-2">做到这里就够了：{nextStep.doneWhen}</p>
+              <p className="t-caption mt-2 spotlight-muted">到这里就可以：{nextStep.doneWhen}</p>
             ) : null}
-            <p className="num t-micro mt-2 text-ink-3">约 {nextStep.estMin} 分钟</p>
           </div>
         ) : (
-          <p className="t-caption mt-4 text-ink-2">这一步还没有拆开。先直接坐下来两分钟也行。</p>
+          <p className="t-body spotlight-muted">
+            这件事还没有拆成小步。可以先坐下来两分钟，从哪里开始再慢慢决定。
+          </p>
         )}
 
         <Button
-          variant="primary"
-          className="mt-5 h-12 w-full"
+          variant="spotlight"
+          className="h-12 w-full text-base"
           disabled={busy}
+          aria-label={
+            nextStep ? `开始做「${task.title}」，约 ${nextStep.estMin} 分钟` : `开始做「${task.title}」`
+          }
           onClick={() => void begin()}
         >
-          <Play size={16} aria-hidden />
-          开始做
+          <Play size={17} aria-hidden />
+          {busy ? "正在准备…" : "开始做"}
         </Button>
+      </article>
 
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          <Button variant="ghost" className="h-10" onClick={() => onOpenBreakdown(task)}>
-            <ListTree size={15} aria-hidden />
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <p className="t-caption text-ink-2">
+          {lowEnergy ? LOW_ENERGY_HINT_COPY : `还留有 ${others} 件可选，不必一次做完。`}
+        </p>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={() => onOpenBreakdown(task)}>
+            <ListTree size={14} aria-hidden />
             拆小一点
           </Button>
-          <Button variant="ghost" className="h-10" onClick={() => onOpenBlocker(task)}>
-            <CircleHelp size={15} aria-hidden />
+          <Button variant="ghost" size="sm" onClick={() => onOpenBlocker(task)}>
+            <CircleHelp size={14} aria-hidden />
             我卡住了
           </Button>
           <Button
             variant="ghost"
-            className="h-10"
+            size="sm"
             disabled={candidates.length <= 1}
             onClick={() => setIndex((current) => (current + 1) % candidates.length)}
           >
-            <RefreshCw size={15} aria-hidden />
+            <RefreshCw size={14} aria-hidden />
             换一件
           </Button>
         </div>
-      </Card>
-
-      <div className="flex items-center justify-center gap-2">
-        <p className="t-caption text-ink-3">还有 {others} 件</p>
-        <Kbd>Alt</Kbd>
-        <Kbd>Space</Kbd>
-        <span className="t-micro text-ink-3">随时记一条</span>
       </div>
     </div>
   );

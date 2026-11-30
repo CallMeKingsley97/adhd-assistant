@@ -97,10 +97,10 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[42rem] flex-1 flex-col items-center justify-center gap-5 py-6">
+    <section className="session-stage mx-auto flex w-full max-w-[42rem] flex-1 flex-col items-center justify-center gap-5">
       <div className="text-center">
-        <p className="t-caption text-ink-3">正在做</p>
-        <h1 className="t-h1 mt-1 text-ink">{task?.title ?? "这一小步"}</h1>
+        <p className="eyebrow text-action">ONE STEP AT A TIME</p>
+        <h2 className="editorial-title mt-2 text-ink">{task?.title ?? "这一小步"}</h2>
         {step ? <p className="t-caption mt-1 text-ink-2">{step.action}</p> : null}
       </div>
 
@@ -273,6 +273,6 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </section>
   );
 }

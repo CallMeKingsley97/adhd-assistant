@@ -281,7 +281,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
         ) : null}
 
         {stage === "result" && parsed ? (
-          <div className="px-2 py-2">
+        <div className="bg-bg-rail px-3 py-3">
             <div className="flex items-center gap-2">
               <p className="t-body-strong min-w-0 truncate text-ink">{parsed.title}</p>
               <AiBadge mode={parsed.inference} />
@@ -290,7 +290,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
               </span>
             </div>
             <p className="t-micro mt-0.5 min-w-0 truncate text-ink-2">{parsed.nextStep.action}</p>
-            <div className="mt-1 grid grid-cols-3 gap-2">
+            <div className="mt-2 grid grid-cols-3 gap-2">
               <Button
                 ref={resultPrimaryRef}
                 variant="primary"

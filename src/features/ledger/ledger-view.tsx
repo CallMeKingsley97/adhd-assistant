@@ -57,10 +57,11 @@ export function LedgerView() {
   const days = Array.from({ length: 7 }, (_, index) => dateOffsetString(-(6 - index)));
 
   return (
-    <div className="mx-auto flex w-full max-w-[42rem] flex-col gap-3">
-      <div>
-        <h1 className="t-h1 text-ink">账本</h1>
-        <p className="t-caption mt-0.5 text-ink-3">最近 7 天</p>
+    <div className="workspace-page mx-auto flex w-full max-w-[58rem] flex-col gap-4">
+      <div className="mb-2">
+        <p className="eyebrow text-action">A GENTLE LOOK BACK</p>
+        <h1 className="editorial-title mt-1 text-ink">留意已经发生的事。</h1>
+        <p className="t-body mt-2 text-ink-2">只记录真实发生的，不比较多少。</p>
       </div>
 
       {error ? (
@@ -77,14 +78,15 @@ export function LedgerView() {
           .filter((event) => localDateString(new Date(event.at)) === day)
           .slice(0, 3);
         return (
-          <Card key={day} className="p-4">
+          <Card key={day} className="overflow-hidden p-0">
             <div className="flex items-baseline justify-between">
-              <div className="flex items-baseline gap-2">
+              <div className="flex w-full items-baseline gap-2 border-b border-line bg-bg-rail px-4 py-2.5">
                 <p className="t-body-strong text-ink">{formatDayLabel(day)}</p>
                 <span className="t-micro text-ink-3">{weekdayLabel(parseLocalDate(day))}</span>
+                <span className="num ml-auto t-micro text-ink-3">{dayEvents.length} 条</span>
               </div>
             </div>
-            <div className="mt-1">
+            <div className="px-4 py-1">
               {dayEvents.length > 0 ? (
                 dayEvents.map((event) => (
                   <EvidenceCard key={event.id} event={event} variant="row" />

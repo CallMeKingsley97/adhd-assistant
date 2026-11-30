@@ -1,6 +1,5 @@
 /* ============================================================
- * 暮光纸墨（Dusk Paper）设计令牌
- * 唯一视觉基线：artifacts/adhd-assistant/02-design/ui-design-system.md
+ * 夕照书桌（Afterglow Desk）设计令牌
  * 颜色只允许出现在本文件；组件层一律引用变量或 Tailwind 映射。
  * ============================================================ */
 
@@ -8,34 +7,47 @@
   color-scheme: light;
 
   /* ---- 颜色 · 亮色（默认） ---- */
-  --bg-canvas: #faf8f5;
-  --bg-surface: #ffffff;
-  --bg-sunken: #f2eee8;
-  --border: #e3ded6;
-  --border-strong: #cdc5ba;
-  --ink: #1c1b19;
-  --ink-secondary: #5a554e;
-  --ink-tertiary: #8a8378;
-  --action: #b5502e;
-  --action-hover: #9c4425;
-  --action-soft: #f7e9e3;
-  --time: #0f6d7a;
-  --time-soft: #e4f1f2;
-  --evidence: #4a7c59;
-  --overtime: #5b6b7b;
-  --focus-ring: #2f6f8f;
+  --bg-canvas: #f7f4ef;
+  --bg-surface: #fffdfa;
+  --bg-sunken: #efe9e4;
+  --bg-rail: #f0ebe5;
+  --border: #e3d9d2;
+  --border-strong: #82736e;
+  --ink: #29222a;
+  --ink-secondary: #51454f;
+  --ink-tertiary: #665861;
+  --action: #7d423b;
+  --action-hover: #66332d;
+  --action-soft: #f5e3dc;
+  --time: #376554;
+  --time-soft: #e5eee4;
+  --evidence: #38654e;
+  --overtime: #585e74;
+  --focus-ring: #8b4b43;
+  --spotlight: #312432;
+  --spotlight-deep: #211b28;
+  --spotlight-line: #655063;
+  --spotlight-ink: #fff7ef;
+  --spotlight-muted: #dcc9d5;
+  --spotlight-accent: #f2bda1;
+  --spotlight-hover: #ffd7bf;
+  --spotlight-step: #211b28a8;
+  --spotlight-orbit: #f2bda13f;
+  --spotlight-orbit-soft: #f2bda120;
+  --overlay-dim: #2017208c;
 
-  /* 主按钮文字：亮色用白（--bg-surface），暗色用深墨（--bg-canvas）。 */
+  /* 主按钮文字在亮色为白，在暗色覆写为深色画布。 */
   --action-fg: var(--bg-surface);
 
   /* ---- 字体 ---- */
   --font-sans: "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", -apple-system,
     "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", "Cascadia Mono", ui-monospace, "Menlo", monospace;
+  --font-editorial: "Songti SC", "Noto Serif CJK SC", "SimSun", Georgia, serif;
 
   /* ---- 字号 / 行高（全部 rem，随 html font-size 缩放） ---- */
-  --text-display: 1.875rem;
-  --text-display-lh: 2.5rem;
+  --text-display: clamp(1.85rem, 4.4vw, 3.25rem);
+  --text-display-lh: 1.16;
   --text-h1: 1.375rem;
   --text-h1-lh: 2rem;
   --text-h2: 1.125rem;
@@ -65,11 +77,11 @@
   /* ---- 圆角 ---- */
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
-  --radius-lg: 1rem;
+  --radius-lg: 1.125rem;
   --radius-pill: 999px;
 
   /* ---- 阴影（只用于浮窗） ---- */
-  --shadow-float: 0 8px 28px rgba(28, 27, 25, 0.16), 0 1px 2px rgba(28, 27, 25, 0.08);
+  --shadow-elevation-float: 0 18px 52px #261a2a2e, 0 3px 9px #261a2a14;
 
   /* ---- 层级 ---- */
   --z-base: 0;
@@ -92,22 +104,27 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-canvas: #171614;
-  --bg-surface: #201e1b;
-  --bg-sunken: #100f0e;
-  --border: #35312b;
-  --border-strong: #4a443b;
-  --ink: #ede9e3;
-  --ink-secondary: #a8a197;
-  --ink-tertiary: #7a736a;
-  --action: #e08a5c;
-  --action-hover: #eda277;
-  --action-soft: #33231c;
-  --time: #52b8c4;
-  --time-soft: #1a2a2c;
-  --evidence: #7fae8c;
-  --overtime: #8fa3b5;
-  --focus-ring: #5fa8c7;
+  --bg-canvas: #1e1a21;
+  --bg-surface: #2a242d;
+  --bg-sunken: #332b36;
+  --bg-rail: #231e27;
+  --border: #493d4a;
+  --border-strong: #ac9aa9;
+  --ink: #fcf2ee;
+  --ink-secondary: #e2d2de;
+  --ink-tertiary: #c0afbd;
+  --action: #f2bda1;
+  --action-hover: #ffd7bf;
+  --action-soft: #493039;
+  --time: #b0d6bb;
+  --time-soft: #293c34;
+  --evidence: #b0d6bb;
+  --overtime: #b7bed7;
+  --focus-ring: #f2bda1;
+  --spotlight: #3b2b3f;
+  --spotlight-line: #a48da1;
+  --spotlight-step: #1e172699;
+  --overlay-dim: #100b15b3;
   --action-fg: var(--bg-canvas);
 }
 
@@ -116,6 +133,9 @@
   --ink-secondary: var(--ink);
   --ink-tertiary: var(--ink-secondary);
   --border: var(--border-strong);
+  --spotlight-muted: var(--spotlight-ink);
+  --spotlight-line: #b09bab;
+  --spotlight-step: #151018d9;
 }
 
 /* 色弱：状态从不只靠色相表达（组件同时给出文字/图标），并加强边界可见度。 */

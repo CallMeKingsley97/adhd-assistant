@@ -28,7 +28,7 @@ export function DialogContent({
 }: DialogContentProps) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-[var(--z-overlay)] bg-ink/35" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-[var(--z-overlay)] bg-[var(--overlay-dim)]" />
       <DialogPrimitive.Content
         className={cn(
           "fixed left-1/2 top-1/2 z-[var(--z-modal)] max-h-[85vh] -translate-x-1/2 -translate-y-1/2",

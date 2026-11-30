@@ -72,7 +72,7 @@ jobs:
           tagName: v__VERSION__
           releaseName: "ADHD 卡点救援 v__VERSION__"
           releaseBody: |
-            首个可安装版本（MVP）。
+            ADHD 卡点救援 v0.2.0：全新工作区视觉与导航体验，重点聚焦下一步行动；切换页面时会自动收起捕获浮窗和未完成面板。
 
             **安装包**
             - macOS：`.dmg`，仅支持 Apple Silicon（M 系列）。未签名/未公证，首次打开需右键 →「打开」。

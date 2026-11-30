@@ -12,7 +12,7 @@ export interface EnergyPickerProps {
 /** 五档能量：只问今天能拿出多少时间，不评价状态。 */
 export function EnergyPicker({ value, onChange, disabled = false, className }: EnergyPickerProps) {
   return (
-    <div role="radiogroup" aria-label="今天的能量" className={cn("grid grid-cols-5 gap-2", className)}>
+    <div role="radiogroup" aria-label="今天的能量" className={cn("grid grid-cols-2 gap-2 min-[31rem]:grid-cols-3 lg:grid-cols-5", className)}>
       {ENERGY_ORDER.map((level) => {
         const meta = ENERGY_META[level];
         const active = value === level;

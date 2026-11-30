@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "adhd-ai-assistant"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adhd-domain",
  "adhd-intelligence",
@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "adhd-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serde",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "adhd-intelligence"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adhd-domain",
  "async-trait",
@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "adhd-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adhd-domain",
  "adhd-intelligence",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "adhd-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adhd-domain",
  "aes-gcm",

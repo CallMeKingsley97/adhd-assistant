@@ -3,7 +3,7 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 
 import { cn } from "./cn";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "ink";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "ink" | "spotlight";
 export type ButtonSize = "sm" | "md" | "icon";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -17,6 +17,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
   secondary: "border border-line-strong bg-surface text-ink hover:bg-sunken",
   ghost: "text-ink-2 hover:bg-sunken hover:text-ink",
   ink: "bg-ink text-canvas hover:bg-ink-2",
+  spotlight: "bg-spotlight-accent text-spotlight-deep hover:bg-spotlight-hover",
 };
 
 const SIZES: Record<ButtonSize, string> = {

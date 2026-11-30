@@ -1,13 +1,14 @@
-import { PenLine, Settings } from "lucide-react";
+import { BookOpen, CalendarDays, Check, Clock3, Leaf, PenLine, Settings, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { IconButton } from "../../components/ui/icon-button";
-import { cn } from "../../components/ui/cn";
 import { EVENTS, useAppEvent } from "../../lib/events";
 import { errorMessage } from "../../lib/errors";
+import { ENERGY_META } from "../../lib/domain";
 import type { Task } from "../../lib/ipc";
+import { formatMonthDay, weekdayLabel } from "../../lib/time";
 import { hideWindow, openWindow } from "../../lib/windows";
+import { usePlanStore } from "../../store/plan.store";
 import { useSessionStore } from "../../store/session.store";
 import { useTasksStore } from "../../store/tasks.store";
 import { useUiStore } from "../../store/ui.store";
@@ -28,10 +29,10 @@ export interface MainShellProps {
   embeddedOverlays?: boolean;
 }
 
-const TABS: Array<{ value: Tab; label: string }> = [
-  { value: "today", label: "今天" },
-  { value: "ledger", label: "账本" },
-  { value: "plan", label: "计划" },
+const TABS: Array<{ value: Tab; label: string; icon: typeof Sparkles }> = [
+  { value: "today", label: "今天", icon: Sparkles },
+  { value: "ledger", label: "记录", icon: BookOpen },
+  { value: "plan", label: "计划", icon: CalendarDays },
 ];
 
 /** 主窗口：三个页签共用一个主操作；其余入口保持次要。 */
@@ -42,6 +43,7 @@ export function MainShell({ initialTab = "today", initialOverlay = null, embedde
   const session = useSessionStore((state) => state.session);
   const sessionStart = useSessionStore((state) => state.start);
   const tasks = useTasksStore((state) => state.tasks);
+  const plan = usePlanStore((state) => state.plan);
   const initialApplied = useRef(false);
   const demoApplied = useRef(false);
 
@@ -117,56 +119,147 @@ export function MainShell({ initialTab = "today", initialOverlay = null, embedde
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas text-ink">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-5">
-        <nav role="tablist" aria-label="主导航" className="flex h-full items-stretch gap-5">
-          {TABS.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.value}
-              onClick={() => selectTab(item.value)}
-              className={cn(
-                "h-full border-b-2 px-1 t-body-strong transition-colors",
-                tab === item.value
-                  ? "border-ink text-ink"
-                  : "border-transparent text-ink-2 hover:text-ink",
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
+    <div className="workspace bg-canvas text-ink">
+      <aside className="workspace-rail" aria-label="工作区侧边栏">
+        <div className="flex items-center gap-2.5 px-1">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-spotlight text-spotlight-accent">
+            <Sparkles size={18} aria-hidden />
+          </span>
+          <div className="workspace-brand-copy min-w-0">
+            <p className="t-body-strong leading-5 text-ink">ADHD 卡点救援</p>
+            <p className="t-micro text-ink-3">陪你迈出下一步</p>
+          </div>
+        </div>
+
+        <nav aria-label="主导航" className="workspace-nav">
+          {TABS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                aria-current={tab === item.value ? "page" : undefined}
+                onClick={() => selectTab(item.value)}
+                className="workspace-nav-button t-body-strong"
+              >
+                <Icon size={17} aria-hidden />
+                {item.label}
+              </button>
+            );
+          })}
         </nav>
-        <div className="flex items-center gap-1.5">
-          <Button variant="secondary" size="sm" onClick={() => void openWindow("capture")}>
-            <PenLine size={15} aria-hidden />
-            记一条
+
+        <div className="workspace-rail-footer">
+          <div className="rounded-card border border-line bg-surface p-3">
+            <div className="section-kicker eyebrow"><Leaf size={13} aria-hidden /> 今日节奏</div>
+            {plan ? (
+              <p className="t-caption mt-2 text-ink-2">
+                {ENERGY_META[plan.energy].label} · {plan.items.length} 件安排
+              </p>
+            ) : (
+              <p className="t-caption mt-2 text-ink-2">不必安排满，留一点余地。</p>
+            )}
+          </div>
+          <Button
+            variant="primary"
+            className="w-full justify-start max-[44rem]:w-auto"
+            aria-label="记下一件事"
+            onClick={() => void openWindow("capture")}
+          >
+            <PenLine size={16} aria-hidden />
+            <span>记下一件事</span>
           </Button>
-          <IconButton
-            label="打开设置"
+          <button
+            type="button"
+            aria-label="设置与偏好"
             onClick={() => {
               void hideWindow("capture");
               setBreakdownTask(null);
               setBlockerTask(null);
               void openWindow("settings");
             }}
+            className="flex min-h-10 w-full items-center gap-2 rounded-control px-3 text-left t-caption text-ink-2 transition-colors hover:bg-sunken hover:text-ink focus-visible:ring-2 focus-visible:ring-focus-ring max-[44rem]:w-auto"
           >
-            <Settings size={18} aria-hidden />
-          </IconButton>
+            <Settings size={16} aria-hidden />
+            <span>设置与偏好</span>
+          </button>
         </div>
-      </header>
+      </aside>
 
-      <main className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <main className="min-h-0 overflow-y-auto">
         {tab === "today" ? (
-          session ? (
-            <TimerView onOpenBlocker={openBlocker} />
-          ) : (
-            <NextStepView onOpenBreakdown={openBreakdown} onOpenBlocker={openBlocker} />
-          )
-        ) : null}
-        {tab === "ledger" ? <LedgerView /> : null}
-        {tab === "plan" ? <PlanView onStarted={() => setTab("today")} /> : null}
+          <div className="workspace-page">
+            <header className="mb-7 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="eyebrow text-action">
+                  {formatMonthDay()} · {weekdayLabel()}
+                  {plan?.energy ? ` · ${ENERGY_META[plan.energy].label}` : ""}
+                </p>
+                <h1 className="editorial-title mt-1 text-ink">今天，先照顾眼前这一步。</h1>
+                <p className="t-caption mt-2 text-ink-2">不用想完整天，先给现在的自己一个小小的开始。</p>
+              </div>
+              {session ? (
+                <span className="inline-flex items-center gap-2 rounded-pill border border-line bg-surface px-3 py-1.5 t-caption text-ink-2">
+                  <span className="h-2 w-2 rounded-pill bg-time" aria-hidden />
+                  专注进行中
+                </span>
+              ) : null}
+            </header>
+
+            <div className="workspace-grid">
+              <section aria-label={session ? "当前专注" : "下一步"}>
+                {session ? (
+                  <TimerView onOpenBlocker={openBlocker} />
+                ) : (
+                  <NextStepView onOpenBreakdown={openBreakdown} onOpenBlocker={openBlocker} />
+                )}
+              </section>
+              <aside className="space-y-3" aria-label="今日提示">
+                <div className="rounded-card border border-line bg-surface p-4">
+                  <div className="section-kicker eyebrow">
+                    <Clock3 size={13} aria-hidden />
+                    给今天一点余地
+                  </div>
+                  <p className="t-caption mt-2 text-ink-2">
+                    {plan
+                      ? `已为今天留出 ${plan.capacityMin} 分钟的空间。做完一小步，也可以停下来。`
+                      : "还没有计划也没关系。今天可以从眼前的一小步开始。"}
+                  </p>
+                  {plan?.items.length ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="mt-3 px-0"
+                      onClick={() => selectTab("plan")}
+                    >
+                      看看今天的安排
+                    </Button>
+                  ) : null}
+                </div>
+                <div className="rounded-card border border-line bg-action-soft p-4">
+                  <div className="section-kicker eyebrow">
+                    <Check size={13} aria-hidden />
+                    轻轻记下就好
+                  </div>
+                  <p className="t-caption mt-2 text-ink-2">做了多少不重要，记下发生过的一件小事，也是一种进展。</p>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="mt-3 px-0"
+                    onClick={() => selectTab("ledger")}
+                  >
+                    <BookOpen size={14} aria-hidden />
+                    回看今日记录
+                  </Button>
+                </div>
+              </aside>
+            </div>
+          </div>
+        ) : tab === "ledger" ? (
+          <LedgerView />
+        ) : (
+          <PlanView onStarted={() => selectTab("today")} />
+        )}
 
         {embeddedOverlays ? (
           <div className="mt-5 space-y-4">

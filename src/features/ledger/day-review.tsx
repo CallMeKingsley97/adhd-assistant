@@ -40,19 +40,21 @@ export function DayReviewCard({ review }: { review: DayReview }) {
     : null;
 
   return (
-    <Card className="p-5">
-      <div className="flex items-center gap-2">
-        <Heart size={18} aria-hidden className="text-ink-2" />
-        <h2 className="t-h2 text-ink">回看今天</h2>
-      </div>
+    <Card className="p-0 overflow-hidden">
+      <div className="border-b border-line bg-action-soft px-5 py-4">
+        <div className="flex items-center gap-2">
+          <Heart size={18} aria-hidden className="text-ink-2" />
+          <h2 className="editorial-title text-ink">回看今天</h2>
+        </div>
 
       {review.lowEnergy ? (
         <p className="t-body mt-3 text-ink">{LOW_ENERGY_ENOUGH_COPY}</p>
       ) : (
         <p className="t-caption mt-2 text-ink-3">只记录发生了什么，不比较多少。</p>
-      )}
+        )}
+      </div>
 
-      <dl className="mt-3 divide-y divide-line">
+      <dl className="divide-y divide-line px-5">
         <div className="flex items-baseline justify-between gap-3 py-2.5">
           <dt className="t-caption text-ink-3">今天做了</dt>
           <dd className="num t-body-strong text-ink">{review.kindCount} 件</dd>
@@ -74,7 +76,7 @@ export function DayReviewCard({ review }: { review: DayReview }) {
         </div>
       </dl>
 
-      <div className="mt-4 flex items-center gap-2">
+      <div className="flex items-center gap-2 px-5 pb-5 pt-4">
         <Button variant="primary" disabled={busy} onClick={() => void ask()}>
           {utterance ? "再说一句" : "说点有用的"}
         </Button>
@@ -90,7 +92,7 @@ export function DayReviewCard({ review }: { review: DayReview }) {
       {utterance ? (
         <div
           aria-live="polite"
-          className="anim-result mt-4 rounded-control border border-line bg-sunken p-4"
+          className="anim-result mx-5 mb-5 rounded-control border border-line bg-sunken p-4"
         >
           <p className="t-body text-ink">{utterance.text}</p>
           <p className="t-micro mt-2 text-ink-3">

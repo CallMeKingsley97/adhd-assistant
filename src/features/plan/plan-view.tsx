@@ -231,15 +231,18 @@ export function PlanView({ onStarted }: PlanViewProps) {
   ) : null;
 
   return (
-    <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-3">
+    <div className="workspace-page mx-auto flex w-full max-w-[60rem] flex-col gap-5">
       {resolvedStage === "energy" ? (
-        <Card className="p-5">
-          <h1 className="t-h1 text-ink">今天有多少力气？</h1>
-          <p className="t-caption mt-1 text-ink-2">按能拿出的时间安排，不按应该做多少。</p>
-          <div className="mt-4">
-            <EnergyPicker value={energyChoice} onChange={setSelectedEnergy} disabled={busy} />
+        <Card className="overflow-hidden p-0">
+          <div className="bg-action-soft px-5 py-5 sm:px-7">
+            <p className="eyebrow text-action">DAILY RHYTHM · 01</p>
+            <h1 className="editorial-title mt-1 text-ink">今天有多少力气？</h1>
+            <p className="t-body mt-2 text-ink-2">按能拿出的时间安排，不按应该做多少。</p>
           </div>
-          <div className="mt-5 flex items-center justify-between">
+          <div className="mt-4">
+            <EnergyPicker className="px-5 sm:px-7" value={energyChoice} onChange={setSelectedEnergy} disabled={busy} />
+          </div>
+          <div className="mt-5 flex items-center justify-between border-t border-line px-5 py-4 sm:px-7">
             {plan && plan.items.length > 0 ? (
               <Button variant="ghost" onClick={() => setStage("auto")} disabled={busy}>
                 先不改
@@ -262,11 +265,14 @@ export function PlanView({ onStarted }: PlanViewProps) {
       ) : null}
 
       {resolvedStage === "pick" ? (
-        <Card className="p-5">
-          <h1 className="t-h1 text-ink">今天想安排哪几件？</h1>
-          <p className="t-caption mt-1 text-ink-2">
-            只列出最近的几件；选不下的时候，留一件也可以。
-          </p>
+        <Card className="overflow-hidden p-0">
+          <div className="bg-action-soft px-5 py-5 sm:px-7">
+            <p className="eyebrow text-action">DAILY RHYTHM · 02</p>
+            <h1 className="editorial-title mt-1 text-ink">今天想安排哪几件？</h1>
+            <p className="t-body mt-2 text-ink-2">
+              只列出最近的几件；选不下的时候，留一件也可以。
+            </p>
+          </div>
 
           {candidates.length === 0 ? (
             <EmptyState text="现在没有可以安排的任务。" className="py-6" />
@@ -345,7 +351,7 @@ export function PlanView({ onStarted }: PlanViewProps) {
             </ul>
           )}
 
-          <div className="mt-4 flex items-center justify-between border-t border-line pt-3">
+          <div className="mt-4 flex items-center justify-between border-t border-line px-5 pt-3 sm:px-7">
             <p className="num t-caption text-ink-2">
               已选 {selected.length} 件 · 约 {total} 分钟
             </p>
@@ -356,7 +362,7 @@ export function PlanView({ onStarted }: PlanViewProps) {
           ) : null}
           {errorLine}
 
-          <div className="mt-4 flex items-center justify-between">
+          <div className="mt-4 flex items-center justify-between border-t border-line px-5 py-4 sm:px-7">
             <Button
               variant="ghost"
               disabled={busy}
@@ -380,10 +386,11 @@ export function PlanView({ onStarted }: PlanViewProps) {
       ) : null}
 
       {resolvedStage === "overview" && plan ? (
-        <Card className="p-5">
-          <div className="flex items-start justify-between gap-3">
+        <Card className="overflow-hidden p-0">
+          <div className="flex flex-wrap items-start justify-between gap-3 bg-action-soft px-5 py-5 sm:px-7">
             <div>
-              <h1 className="t-h1 text-ink">今天的安排</h1>
+              <p className="eyebrow text-action">DAILY RHYTHM · OVERVIEW</p>
+              <h1 className="editorial-title mt-1 text-ink">今天的安排</h1>
               <p className="num t-caption mt-1 text-ink-2">
                 {energyMeta(plan.energy).label} · 容量约 {plan.capacityMin} 分钟
               </p>
@@ -397,7 +404,7 @@ export function PlanView({ onStarted }: PlanViewProps) {
             <p className="t-caption mt-2 text-ink-2">{LOW_ENERGY_ENOUGH_COPY}</p>
           ) : null}
 
-          <ul className="mt-3 divide-y divide-line">
+          <ul className="mt-3 divide-y divide-line px-5 sm:px-7">
             {plan.items.map((item) => {
               const task = tasks.find((candidate) => candidate.id === item.taskId);
               return (
@@ -425,7 +432,7 @@ export function PlanView({ onStarted }: PlanViewProps) {
 
           {errorLine}
 
-          <div className="mt-4 flex items-center justify-between">
+          <div className="mt-4 flex items-center justify-between border-t border-line px-5 py-4 sm:px-7">
             <Button variant="ghost" onClick={enterPick} disabled={busy}>
               调整安排
             </Button>

@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./base.css";
+@import "./workspace.css";
 
 /*
  * Tailwind 4 CSS-first 主题映射。
@@ -23,8 +24,16 @@
   --color-evidence: var(--evidence);
   --color-overtime: var(--overtime);
   --color-focus-ring: var(--focus-ring);
+  --color-bg-rail: var(--bg-rail);
+  --color-spotlight: var(--spotlight);
+  --color-spotlight-deep: var(--spotlight-deep);
+  --color-spotlight-ink: var(--spotlight-ink);
+  --color-spotlight-accent: var(--spotlight-accent);
+  --color-spotlight-hover: var(--spotlight-hover);
 
   --radius-card: var(--radius-lg);
   --radius-control: var(--radius-md);
   --radius-chip: var(--radius-sm);
+  --radius-pill: 999px;
+  --shadow-float: var(--shadow-elevation-float);
 }

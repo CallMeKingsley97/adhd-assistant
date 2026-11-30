@@ -19,7 +19,7 @@ run_mode: auto
 | PT-02 | `adhd-store` | 完成 | 迁移、仓储、加密、单写 actor |
 | PT-03 | `adhd-intelligence` | 完成 | 规则拆解、卡点解药、危机识别、AI 客户端 |
 | PT-04 | `adhd-shell` + `src-tauri` | 完成 | 36 条业务路由、Tauri 装配、ACL |
-| PT-05 | 前端四窗口 UI | 完成 | 四窗口 + 设计系统「暮光纸墨」 |
+| PT-05 | 前端四窗口 UI | 完成 | 四窗口 + 当前「夕照书桌」视觉体系（原稿已移除） |
 | PT-06 | API 文档 | 完成 | `03-code/api-docs.md` |
 
 ## 二、验收结果（对照 execution-plan 的 acceptance）

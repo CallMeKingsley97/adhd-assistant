@@ -158,13 +158,14 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[46rem] p-6">
+    <div className="workspace-page mx-auto w-full max-w-[54rem]">
       <header>
-        <h1 className="t-h1 text-ink">设置</h1>
-        <p className="t-caption mt-0.5 text-ink-3">改动会自动保存，只影响这台电脑。</p>
+        <p className="eyebrow text-action">MAKE IT YOURS</p>
+        <h1 className="editorial-title mt-1 text-ink">让这里更像你的节奏。</h1>
+        <p className="t-body mt-2 text-ink-2">改动会自动保存，只影响这台电脑。</p>
       </header>
 
-      <div role="tablist" aria-label="设置分区" className="mt-4 flex gap-4 border-b border-line">
+      <div role="tablist" aria-label="设置分区" className="mt-6 flex gap-2 border-b border-line">
         {(
           [
             ["general", "通用"],
@@ -178,7 +179,7 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
             aria-selected={tab === value}
             onClick={() => setTab(value)}
             className={cn(
-              "h-11 border-b-2 px-1 t-body-strong transition-colors",
+              "min-h-11 rounded-control border-b-2 px-4 t-body-strong transition-colors",
               tab === value
                 ? "border-ink text-ink"
                 : "border-transparent text-ink-2 hover:text-ink",
@@ -190,7 +191,7 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
       </div>
 
       {tab === "general" ? (
-        <div className="mt-4 space-y-4">
+        <div className="mt-5 space-y-4">
           <Section title="语气" description="影响安慰与解药的措辞，不改变功能。">
             <Segmented<ToneStyle>
               label="语气风格"
