@@ -6,13 +6,13 @@
   "runtime_mode": "ide",
   "size_class": "large",
   "current_stage": "TASK-05",
-  "last_event": "TASK-05_completed",
-  "next_target": "leader",
+  "last_event": "workflow_completed",
+  "next_target": "main",
   "last_error": null,
   "workspace_root": "/Users/kingsley/Documents/code/rust/adhd-assistant",
   "artifacts_dir": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning",
   "created_at": "2026-11-30T16:19:40+08:00",
-  "updated_at": "2026-12-01T00:40:39+08:00",
+  "updated_at": "2026-12-01T00:42:29+08:00",
   "project_config": {
     "name": "adhd-assistant",
     "default_branch": "main",
@@ -145,7 +145,8 @@
         "skill": "knowledge-distillation",
         "entries": 17,
         "chapters": 15,
-        "global_kb": "artifacts/knowledge/user-llm-planning.md"
+        "global_kb": "artifacts/knowledge/user-llm-planning.md",
+        "git_commit": "b039bba"
       }
     },
     "PHASE-0": {
@@ -159,11 +160,6 @@
         "codebase": "Tauri 2 + Rust workspace，已有 OpenAI 兼容 LLM 基础设施（环境变量注入）",
         "size_reason": "跨 domain/store/intelligence/shell/Tauri/前端五层，新增设置与对话两条链路，涉及密钥安全与计划落库"
       }
-    },
-    "leader": {
-      "status": "in_progress",
-      "executor": "leader",
-      "started_at": "2026-12-01T00:40:39+08:00"
     }
   },
   "decisions": [
@@ -316,11 +312,18 @@
       "role": "knowledge-engineer",
       "at": "2026-12-01T00:40:39+08:00",
       "detail": "17 条经验并入 15 章节；全局库 artifacts/knowledge/user-llm-planning.md"
+    },
+    {
+      "kind": "user_directive",
+      "stage": "FINAL",
+      "at": "2026-12-01T00:42:29+08:00",
+      "detail": "用户要求写完代码测试完即提交 GitHub；跳过 leader 汇总，状态标记 workflow_completed"
     }
   ],
   "summary": {
-    "status": "not_started",
+    "status": "completed",
     "report_path": null,
-    "completed_at": null
+    "completed_at": "2026-12-01T00:42:29+08:00",
+    "note": "用户要求开发测试完成后直接提交；leader 最终汇总未执行"
   }
 }
