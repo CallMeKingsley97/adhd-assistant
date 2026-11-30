@@ -7,7 +7,7 @@
 //!
 //! 结构（技术方案 3.3.3）：
 //! - [`AppContext`]：命令层共享状态（db / settings / ai / hub / clock）；
-//! - [`commands`]：36 条命令，按 10 个命名空间分文件；
+//! - [`commands`]：42 条命令，按 11 个命名空间分文件；
 //! - [`consent_gate`]：命令前置同意检查（E010）；
 //! - [`routes`]：HTTP 无关的「业务服务层」，命令只是它的薄封装。
 
@@ -17,6 +17,7 @@ pub mod clock;
 pub mod consent_gate;
 pub mod crash;
 pub mod events;
+pub mod llm_bootstrap;
 pub mod platform;
 pub mod routes;
 pub mod scheduler;

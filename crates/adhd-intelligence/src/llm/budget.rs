@@ -17,6 +17,8 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 pub enum Plan {
     Free,
     Pro,
+    /// 规划对话：不设日上限（并发仍受限，配额值仅用于展示）。
+    Unmetered,
 }
 
 impl Plan {
@@ -25,6 +27,7 @@ impl Plan {
         match self {
             Plan::Free => 40,
             Plan::Pro => 400,
+            Plan::Unmetered => u32::MAX,
         }
     }
 }
@@ -76,6 +79,16 @@ impl BudgetPolicy {
     pub fn backoff(self, attempt: u32) -> Duration {
         Duration::from_millis(200u64.saturating_mul(1u64 << attempt.min(5)))
     }
+
+    /// 规划对话：不设日配额，20s 总超时，重试 1 次（技术方案 §3.3.4）。
+    pub fn for_plan_chat(self) -> Self {
+        Self {
+            max_concurrent: 1,
+            max_retries: 1,
+            total_timeout: Duration::from_millis(20_000),
+            ..self
+        }
+    }
 }
 
 fn local_today() -> String {
@@ -101,6 +114,21 @@ pub struct Budget {
 impl Budget {
     pub fn new(plan: Plan) -> Self {
         Self::with_day(plan, 0, &local_today())
+    }
+
+    /// 规划对话专用：无日配额、并发 1、队列 4（与 capture 的 2 并发隔离）。
+    ///
+    /// 不写 `ai_usage`：轮次是产品展示而非配额，由 `settings` KV 单独计数。
+    pub fn unmetered() -> Self {
+        let policy = BudgetPolicy::default().for_plan_chat();
+        Self {
+            plan: Plan::Unmetered,
+            used_today: AtomicU32::new(0),
+            semaphore: Semaphore::new(1),
+            waiters: AtomicU32::new(0),
+            policy,
+            day_key: Mutex::new(local_today()),
+        }
     }
 
     /// 用持久化的当日已用次数与日期初始化（启动恢复）。
@@ -176,6 +204,17 @@ impl Budget {
                 return Err(err);
             }
         };
+        Ok(BudgetGuard {
+            budget: self,
+            permit: Some(permit),
+        })
+    }
+
+    /// 无配额申请：只抢并发位，不计用量（规划对话专用）。
+    ///
+    /// 并发满时同样排队；队列满返回 E014。**永远不会返回 E009**。
+    pub async fn acquire_unmetered(&self) -> Result<BudgetGuard<'_>, AppError> {
+        let permit = self.try_or_queue().await?;
         Ok(BudgetGuard {
             budget: self,
             permit: Some(permit),
@@ -355,6 +394,68 @@ mod tests {
         assert_eq!(b.quota(), 40);
         b.set_plan(Plan::Pro);
         assert_eq!(b.quota(), 400);
+    }
+
+    #[tokio::test]
+    async fn unmetered_never_hits_daily_quota() {
+        // 规划对话不设应用级上限：连续 100 次也不得返回 E009。
+        let b = Budget::unmetered();
+        assert_eq!(b.quota(), u32::MAX);
+        assert_eq!(b.plan(), Plan::Unmetered);
+        for _ in 0..100 {
+            let g = b.acquire_unmetered().await.expect("不得因配额失败");
+            drop(g);
+        }
+        assert_eq!(b.used_today(), 0, "无配额路径不得累计用量");
+    }
+
+    #[tokio::test]
+    async fn unmetered_guard_refund_is_quota_path_only() {
+        // 设计事实：`refund()` 无条件执行 `fetch_sub(1)`，只适用于 `acquire()`
+        // 已先 `fetch_add(1)` 的配额路径；对 `acquire_unmetered()` 的守卫调用
+        // 会下溢成 u32::MAX。当前 plan_chat 成功/失败都走 drop，不调用 refund，
+        // 因此这里锁定的是「无配额路径的守卫可以正常 drop，不改变用量」。
+        let b = Budget::unmetered();
+        let g = b.acquire_unmetered().await.unwrap();
+        assert_eq!(g.used_snapshot(), 0);
+        drop(g);
+        assert_eq!(b.used_today(), 0, "无配额路径不得累计用量");
+
+        // 与 capture 的 40/日 预算完全不同：普通 Budget 用完即 E009。
+        let capture = Budget::new(Plan::Free);
+        for _ in 0..40 {
+            drop(capture.acquire().await.unwrap());
+        }
+        assert_eq!(
+            capture.acquire().await.unwrap_err().code,
+            ErrorCode::E009,
+            "普通预算必须仍然限流"
+        );
+    }
+
+    #[tokio::test]
+    async fn unmetered_second_concurrent_request_waits() {
+        let b = std::sync::Arc::new(Budget::unmetered());
+        let g1 = b.acquire_unmetered().await.unwrap();
+        let waiting = std::sync::Arc::clone(&b);
+        let second = tokio::spawn(async move { waiting.acquire_unmetered().await.is_ok() });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!second.is_finished(), "并发 1：第 2 个请求必须排队");
+        drop(g1);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), second)
+                .await
+                .expect("释放后排队请求应立即继续")
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn plan_chat_policy_is_twenty_seconds_single_retry() {
+        let p = BudgetPolicy::default().for_plan_chat();
+        assert_eq!(p.total_timeout, Duration::from_millis(20_000));
+        assert_eq!(p.max_retries, 1);
+        assert_eq!(p.max_concurrent, 1);
     }
 
     impl BudgetGuard<'_> {

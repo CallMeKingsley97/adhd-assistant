@@ -20,6 +20,7 @@ import type {
 } from "../../lib/ipc";
 import { useSettingsStore } from "../../store/settings.store";
 import { useUiStore } from "../../store/ui.store";
+import { LlmProfilesSection } from "./llm-profiles-section";
 import { PrivacyView } from "./privacy-view";
 
 type Tab = "general" | "privacy";
@@ -260,8 +261,8 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
 
           <Section title="AI 与语音" description="涉及云端的步骤都需要单独同意；拒绝时保持简化模式。">
             <Toggle
-              label="云端 AI 拆解"
-              description="只把当次文字发给境内服务；不授权时用本地规则。"
+              label="云端 AI"
+              description="把当次文字与计划信息发给你配置的模型；不授权时用本地规则。"
               checked={settings.cloudLlmEnabled}
               onCheckedChange={onCloudChange}
             />
@@ -305,6 +306,8 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
               onCheckedChange={onTelemetryChange}
             />
           </Section>
+
+          <LlmProfilesSection />
 
           <Section title="悬浮条" description="一直挂在屏幕角落的那条。随时可以隐藏，不影响计时。">
             <Toggle

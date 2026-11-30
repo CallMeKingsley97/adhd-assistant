@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-llm-profile-activate"
+description = "Enables the llm_profile_activate command without any pre-configured scope."
+commands.allow = ["llm_profile_activate"]
+
+[[permission]]
+identifier = "deny-llm-profile-activate"
+description = "Denies the llm_profile_activate command without any pre-configured scope."
+commands.deny = ["llm_profile_activate"]

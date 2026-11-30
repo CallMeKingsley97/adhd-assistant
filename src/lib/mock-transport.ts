@@ -1,11 +1,17 @@
 /**
- * 浏览器内存后端：实现 36 条命令与 11 类事件，供 `pnpm dev` 与
+ * 浏览器内存后端：实现 42 条命令与 11 类事件，供 `pnpm dev` 与
  * `preview.html` 在无 Rust 后端时完整走查交互。
  *
  * 它不是产品事实源：数据只存在内存，刷新即回到种子状态。
  * 真实实现见 PT-04 的 `adhd-shell`，命令名/参数与 `lib/ipc.ts` 一致。
  */
-import { BLOCKER_META, DEFAULT_EST_MIN, ENERGY_META, EST_MIN_TIERS } from "./domain";
+import {
+  BLOCKER_META,
+  DEFAULT_EST_MIN,
+  ENERGY_META,
+  EST_MIN_TIERS,
+  MAX_LLM_PROFILES,
+} from "./domain";
 import type {
   AppErrorShape,
   AppSettings,
@@ -35,7 +41,15 @@ import type {
   Granularity,
   IpcCommandName,
   IsoTimestamp,
+  LlmProfileInput,
+  LlmProfileSummary,
+  LlmTestResult,
   ParsedTask,
+  PlanChatCandidate,
+  PlanChatReply,
+  PlanChatRequest,
+  PlanChatStatus,
+  PlanDraft,
   PlanItemInput,
   PlanSuggestion,
   Session,
@@ -73,10 +87,10 @@ const DEFAULT_MESSAGE_KEYS: Record<ErrorCode, string> = {
 
 const RETRYABLE: ErrorCode[] = ["E003", "E004", "E006", "E007", "E008", "E013", "E014", "E015"];
 
-function fail(code: ErrorCode, detail?: string): Promise<never> {
+function fail(code: ErrorCode, detail?: string, messageKey?: string): Promise<never> {
   const error: AppErrorShape = {
     code,
-    messageKey: DEFAULT_MESSAGE_KEYS[code],
+    messageKey: messageKey ?? DEFAULT_MESSAGE_KEYS[code],
     retryable: RETRYABLE.includes(code),
     detail: detail ?? null,
   };
@@ -163,6 +177,12 @@ interface MockState {
   cancelled: Set<string>;
   telemetry: Array<{ name: string; props: Record<string, unknown>; at: string }>;
   primaryTaskId: string | null;
+  /** 模型配置（含 Key；只在 mock 内存里，`settings_get` 只回摘要）。 */
+  llmProfiles: Array<LlmProfileInput & { id: string; apiKey: string }>;
+  llmActiveId: string | null;
+  /** 规划对话轮次（按本地日期，跨日归零）。 */
+  planChatDay: string;
+  planChatRounds: number;
 }
 
 function emptyState(): MockState {
@@ -181,6 +201,10 @@ function emptyState(): MockState {
     cancelled: new Set(),
     telemetry: [],
     primaryTaskId: null,
+    llmProfiles: [],
+    llmActiveId: null,
+    planChatDay: localDateString(),
+    planChatRounds: 0,
   };
 }
 
@@ -567,11 +591,11 @@ function seedPlan(mode: "empty" | "items" = "empty"): void {
 /**
  * mock 侧的同意文案版本。
  *
- * 与后端 `consents::COPY_VERSION`（`"v1"`）保持一致。**不要**写成看起来更
+ * 与后端 `consents::COPY_VERSION`（`"v2"`）保持一致。**不要**写成看起来更
  * 好看的日期串——两边不一致会让真实后端拒绝每一次 `consent_set`，而 mock
  * 不校验的话浏览器里一切正常，故障只会在真机上出现。
  */
-const MOCK_CONSENT_VERSION = "v1";
+const MOCK_CONSENT_VERSION = "v2";
 
 /**
  * mock 侧的删除确认令牌。
@@ -594,6 +618,14 @@ function seedConsents(): void {
   state.consents.set("cloud_asr", base("cloud_asr", false));
   state.consents.set("telemetry", base("telemetry", false));
 }
+
+/**
+ * 记录每个实例真正执行过的命令（供走查与测试断言「没调用某命令」）。
+ *
+ * `plan_chat_send` 的门控要求「未配置/未同意时点击入口不会调用它」，
+ * 只靠界面观察无法证明；这里给出一条可编程的证据。
+ */
+export const mockCalls: string[] = [];
 
 function seedSession(preset: Preset): void {
   if (!state.primaryTaskId) return;
@@ -818,8 +850,33 @@ function crisisCheck(text: string): CrisisCheckResult {
   return { verdict: "none", layer: "none" };
 }
 
+/**
+ * base_url 白名单：https 任意主机；http 只允许严格指向本机。
+ *
+ * 不能用 `startsWith`：`http://127.0.0.1.evil.com`、`http://localhost@evil.com`
+ * 都能通过前缀判断，实际 host 却是远程域名，Key 会明文外发。这里用 `new URL`
+ * 拆出协议、userinfo 与 hostname 再比较，语义与后端
+ * `adhd_domain::llm::base_url_is_allowed` 一致。
+ */
+function isAllowedBaseUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+  // userinfo（user@host）一律拒绝：它只用于伪装，正常配置不需要。
+  if (url.username !== "" || url.password !== "") return false;
+  if (url.protocol === "https:") return true;
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return host === "127.0.0.1" || host === "::1" || host === "localhost";
+}
+
 function consentGranted(id: ConsentId): boolean {
-  return state.consents.get(id)?.granted ?? false;
+  // 与真实后端 `gate_on_db` 同口径：已授予且版本匹配才算同意。
+  const consent = state.consents.get(id);
+  return consent?.granted === true && consent.version === MOCK_CONSENT_VERSION;
 }
 
 function cloudAllowed(requested: boolean): boolean {
@@ -828,6 +885,24 @@ function cloudAllowed(requested: boolean): boolean {
 
 function consentRequired(id: ConsentId): Promise<never> {
   return fail("E010", id);
+}
+
+/**
+ * 「已同意但开关关闭」：与后端 `gate_cloud_llm_on_db` 同口径。
+ *
+ * 后端此时返回 E010 + `messageKey = "consent.cloud_llm_disabled"` 且**不广播**
+ * `consent://required`。mock 若把它并进「缺同意」，前端就会一直弹同意卡、
+ * 同意后又弹，永远无法自愈。
+ */
+function cloudSwitchOff(): Promise<never> {
+  const error: AppErrorShape = {
+    code: "E010",
+    messageKey: "consent.cloud_llm_disabled",
+    retryable: RETRYABLE.includes("E010"),
+    detail: "cloud_llm 已同意，但开关关闭",
+    consentId: "cloud_llm",
+  };
+  return Promise.reject(error);
 }
 
 function pushEvidence(
@@ -1505,12 +1580,29 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
   },
 
   async settings_get() {
+    // 与后端 `routes::settings::get` 同口径：悬空 active_id 对外归一化为 null，
+    // 但不在这里物理清理（真实后端也只在保存时删除该行）。
+    const activeId = state.llmProfiles.some((profile) => profile.id === state.llmActiveId)
+      ? state.llmActiveId
+      : null;
     return clone({
       ...state.settings,
       consents: Object.fromEntries(state.consents) as Partial<Record<ConsentId, ConsentState>>,
       // 真实后端也会下发这一项；缺了它，前端拿不到版本就不会发 `consent_set`。
       consentVersion: MOCK_CONSENT_VERSION,
       deleteConfirmToken: MOCK_DELETE_TOKEN,
+      // 摘要：**只有 hasApiKey，没有 apiKey**。mock 若把 Key 回显进快照，
+      // 前端就可能不小心把它渲染出来，真实后端却根本不会给。
+      llmProfiles: state.llmProfiles.map((profile) => ({
+        id: profile.id,
+        name: profile.name,
+        protocol: profile.protocol,
+        baseUrl: profile.baseUrl,
+        model: profile.model,
+        hasApiKey: profile.apiKey.length > 0,
+        active: activeId === profile.id,
+      })) satisfies LlmProfileSummary[],
+      llmActiveId: activeId,
     });
   },
 
@@ -1548,6 +1640,188 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
     // 否则主窗仍按旧状态计算 allowCloud，AI 永远不生效。
     emit(EVENTS.settingsChanged, { keys: ["consents"] });
     return clone(next);
+  },
+
+  async llm_profile_save(raw) {
+    const input = (raw.input ?? {}) as LlmProfileInput;
+    const name = String(input.name ?? "").trim();
+    const baseUrl = String(input.baseUrl ?? "").trim().replace(/\/+$/, "");
+    const model = String(input.model ?? "").trim();
+    if (!name || Array.from(name).length > 40) return fail("E001", "名称需为 1–40 字");
+    if (!model || Array.from(model).length > 80) return fail("E001", "模型名需为 1–80 字");
+    if (!baseUrl || Array.from(baseUrl).length > 200) return fail("E001", "地址需为 1–200 字");
+    // 与后端一致：远程明文 http 必须拒绝，否则 Key 会裸奔在网络上。
+    if (!isAllowedBaseUrl(baseUrl)) {
+      return fail("E001", "地址必须是 https，或指向本机 http");
+    }
+
+    const existing = input.id
+      ? state.llmProfiles.find((profile) => profile.id === input.id)
+      : undefined;
+    if (input.id && !existing) return fail("E002", "配置不存在");
+    if (!existing && state.llmProfiles.length >= MAX_LLM_PROFILES) {
+      return fail("E001", `最多保存 ${MAX_LLM_PROFILES} 套配置`);
+    }
+    const apiKey = input.apiKey?.trim()
+      ? input.apiKey.trim()
+      : (existing?.apiKey ?? "");
+    if (!apiKey) return fail("E001", "新建配置必须提供 API Key");
+
+    const saved: LlmProfileInput & { id: string; apiKey: string } = {
+      id: existing?.id ?? uuid(),
+      name,
+      protocol: input.protocol ?? "openai_compat",
+      baseUrl,
+      model,
+      apiKey,
+    };
+    if (existing) {
+      Object.assign(existing, saved);
+    } else {
+      state.llmProfiles.push(saved);
+    }
+    // R2-003：悬空 active_id（配置列表已为空/不含该 id）保存时自动清空，
+    // 与后端 `save_in_tx` 同口径 —— 否则用户重新添加后仍显示「使用中」的幽灵项。
+    if (
+      state.llmActiveId !== null &&
+      !state.llmProfiles.some((profile) => profile.id === state.llmActiveId)
+    ) {
+      state.llmActiveId = null;
+    }
+    emit(EVENTS.settingsChanged, { keys: ["llmProfiles", "llmActiveId"] });
+    return {
+      id: saved.id,
+      name: saved.name,
+      protocol: saved.protocol,
+      baseUrl: saved.baseUrl,
+      model: saved.model,
+      hasApiKey: true,
+      active: state.llmActiveId === saved.id,
+    } satisfies LlmProfileSummary;
+  },
+
+  async llm_profile_delete(raw) {
+    const id = String(raw.id ?? "");
+    const before = state.llmProfiles.length;
+    state.llmProfiles = state.llmProfiles.filter((profile) => profile.id !== id);
+    if (state.llmProfiles.length === before) return fail("E002", "配置不存在");
+    if (state.llmActiveId === id) state.llmActiveId = null;
+    emit(EVENTS.settingsChanged, { keys: ["llmProfiles", "llmActiveId"] });
+    return null;
+  },
+
+  async llm_profile_activate(raw) {
+    const id = raw.id === null || raw.id === undefined ? null : String(raw.id);
+    if (id !== null && !state.llmProfiles.some((profile) => profile.id === id)) {
+      return fail("E002", "配置不存在");
+    }
+    state.llmActiveId = id;
+    emit(EVENTS.settingsChanged, { keys: ["llmProfiles", "llmActiveId"] });
+    return null;
+  },
+
+  async llm_test_connection(raw) {
+    const profile = state.llmProfiles.find((candidate) => candidate.id === String(raw.id ?? ""));
+    if (!profile) return fail("E002", "配置不存在");
+    await wait(220);
+    // 联调约定：地址里带 invalid 的配置模拟配置错误，便于走查失败分支。
+    if (profile.baseUrl.includes("invalid")) {
+      return fail("E001", "HTTP 401", "error.llm_config_invalid");
+    }
+    return {
+      ok: true,
+      latencyMs: 218,
+      model: profile.model,
+      protocol: profile.protocol,
+    } satisfies LlmTestResult;
+  },
+
+  async plan_chat_status() {
+    // 与后端同口径：`available` 以「有没有可用的运行时」为准。mock 没有环境变量
+    // 兜底，有启用项即视为可用；悬空启用项（指向不存在的配置）视为未启用，
+    // 否则会复刻出「显示使用中但实际不可用」的坏状态。
+    const activeProfile = state.llmProfiles.find(
+      (profile) => profile.id === state.llmActiveId,
+    );
+    return {
+      roundsToday: state.planChatRounds,
+      day: localDateString(),
+      available: activeProfile !== undefined,
+      configured: activeProfile !== undefined,
+    } satisfies PlanChatStatus;
+  },
+
+  async plan_chat_send(raw) {
+    const req = (raw.req ?? {}) as PlanChatRequest;
+    const messages = req.messages ?? [];
+    const latest = messages[messages.length - 1];
+    if (!latest || latest.role !== "user" || !latest.text.trim()) {
+      return fail("E001", "末条消息必须是 user");
+    }
+    // 顺序与后端一致：危机预检先于同意门。
+    if (crisisCheck(latest.text).verdict === "refer") {
+      emit(EVENTS.crisisTriggered, { route: "referral" });
+      return fail("E011", "referral");
+    }
+    if (!consentGranted("cloud_llm")) {
+      return consentRequired("cloud_llm");
+    }
+    // 与后端一致：同意已授予、开关关闭 → 专属 key，且不广播 consent://required。
+    if (!state.settings.cloudLlmEnabled) {
+      return cloudSwitchOff();
+    }
+    if (!state.llmProfiles.some((profile) => profile.id === state.llmActiveId)) {
+      return fail("E001", "no profile", "error.llm_not_configured");
+    }
+
+    // 服务端候选：最近创建的 ready|scheduled 前 7 条。
+    const candidates: PlanChatCandidate[] = Array.from(state.tasks.values())
+      .filter((task) => task.status === "ready" || task.status === "scheduled")
+      .sort((a, b) => parseTs(b.createdAt) - parseTs(a.createdAt))
+      .slice(0, 7)
+      .map((task) => ({ taskId: task.id, title: task.title, estMin: task.estMin ?? null }));
+
+    await wait(420);
+
+    // 跨日归零后 +1
+    const today = localDateString();
+    if (state.planChatDay !== today) {
+      state.planChatDay = today;
+      state.planChatRounds = 0;
+    }
+    state.planChatRounds += 1;
+
+    // 草稿只在前两个候选存在时给出；引用了候选外 taskId 的草稿走
+    // draftErrorKey 分支，用于走查「提示但保留回复」。
+    const asksDraft = /(安排|排一下|调整|怎么排)/.test(latest.text);
+    const invalidDraft = /(坏草稿|invalid)/.test(latest.text);
+    let draft: PlanDraft | null = null;
+    let draftErrorKey: string | null = null;
+    if (asksDraft || invalidDraft) {
+      if (invalidDraft) {
+        draftErrorKey = "error.plan_draft_invalid";
+      } else if (candidates.length > 0) {
+        draft = {
+          items: candidates.slice(0, 2).map((candidate, index) => ({
+            taskId: candidate.taskId,
+            bucket: index === 0 ? ("must" as Bucket) : ("want" as Bucket),
+            plannedMin: index === 0 ? 25 : 15,
+          })),
+          note: "先从最要紧的一件开始，其余留到有余力时。",
+        };
+      }
+    }
+
+    const reply: PlanChatReply = {
+      reply: draft
+        ? "今天可以先把最要紧的一件放前面，做二十五分钟就够。很多人也会在开始时卡住。要不要先按这个安排试试？"
+        : "你问的这件事，很多人也会在开始前停一下。可以先挑一件只做五分钟。",
+      draft,
+      draftErrorKey,
+      roundsToday: state.planChatRounds,
+    };
+    // 绝不改 state.plans：草稿应用只能经 plan_set_items。
+    return reply;
   },
 
   async privacy_export(raw) {
@@ -1623,6 +1897,7 @@ export function createMockTransport(): Transport {
     async invoke<T>(command: string, args: Args = {}): Promise<T> {
       const handler = handlers[command as IpcCommandName];
       if (!handler) return fail("E001", `未知命令 ${command}`);
+      mockCalls.push(command);
       await wait(commandDelay(command as IpcCommandName));
       const result = await handler(args);
       return result as T;
@@ -1636,6 +1911,38 @@ export function createMockTransport(): Transport {
 /** 仅预览页使用：切换种子场景（会话计时、空数据、已有计划等）。 */
 export function mockPreset(preset: Preset): void {
   resetState(preset);
+}
+
+/** 清空调用记录（走查门控用例时先清零）。 */
+export function mockResetCalls(): void {
+  mockCalls.length = 0;
+}
+
+/** 仅走查辅助：当前已保存的配置数（不暴露 Key）。 */
+export function mockProfileCount(): number {
+  return state.llmProfiles.length;
+}
+
+/** 仅走查辅助：今日对话轮数。 */
+export function mockRoundsToday(): number {
+  return state.planChatDay === localDateString() ? state.planChatRounds : 0;
+}
+
+/**
+ * 仅走查辅助：构造「密文不可读但 active_id 悬空」的坏状态（R2-003）。
+ *
+ * 真实场景是 Keychain 临时不可用 / 密文损坏：配置列表读取降级为空，
+ * `llm.active_id` 行保留。把它注入 mock 后，可验证「重新添加模型」能成功，
+ * 且 `plan_chat_status` 不再把悬空 id 当成可用。
+ */
+export function mockCorruptProfilesKeepDanglingActive(activeId: string): void {
+  state.llmProfiles = [];
+  state.llmActiveId = activeId;
+}
+
+/** 仅走查辅助：当前快照里的启用项 id（验证悬空清理）。 */
+export function mockActiveId(): string | null {
+  return state.llmActiveId;
 }
 
 export type MockPresetName = Preset;

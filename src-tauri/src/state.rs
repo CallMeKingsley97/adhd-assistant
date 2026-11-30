@@ -48,7 +48,6 @@ impl TauriState {
 
         let platform: Arc<dyn Platform> = Arc::new(TauriPlatform::new(app.clone()));
         let clock = adhd_shell::Clock::real();
-        let today = clock.today_local().to_string();
         let mut ctx = AppContext::new(
             db.clone(),
             settings,
@@ -57,13 +56,20 @@ impl TauriState {
             crypto,
         );
 
-        // AI 增强是可选接线：配置齐全才注入，否则保持规则模式。
-        // 这一步不能省——`ctx.ai` 为 `None` 时 `spawn_enhancement` 直接返回，
-        // 生产环境就永远收不到 `breakdown://chunk|done`。
-        // 当日已用配额从 `ai_usage` 恢复，重启不会白送额度。
-        if let Some(ai) = crate::ai_bootstrap::build_ai_runtime(&db, &today) {
-            ctx = ctx.with_ai(ai);
-        }
+        // AI 运行时从「启动时一次装配」改为可重建槽位：
+        // 工厂每次 build 都从加密 KV 重读配置（设置优先、环境变量兜底），
+        // 保存/启用/删除配置后只需 `rebuild_ai()`，无需重启。
+        // 这里先注入工厂并立即重建一次；无配置时保持规则模式（`ai_now()` 为 None，
+        // `spawn_enhancement` 直接返回）。
+        ctx = ctx.with_ai_factory(Arc::new(adhd_shell::llm_bootstrap::SettingsAiFactory {
+            env_fallback: true,
+        }));
+        let available = ctx.rebuild_ai();
+        tracing::info!(
+            target: "adhd_tauri",
+            ai_available = available,
+            "ai runtime prepared (settings-first, env fallback)"
+        );
 
         Ok(Self { ctx })
     }

@@ -3,7 +3,8 @@
 use async_trait::async_trait;
 
 use crate::llm::provider::{
-    CompletionRequest, CompletionResponse, LlmProvider, ProviderConfig, ProviderError, TokenUsage,
+    status_to_error, CompletionRequest, CompletionResponse, LlmProvider, ProviderConfig,
+    ProviderError, TokenUsage,
 };
 
 /// 一个可配置的 OpenAI 兼容 provider。
@@ -25,24 +26,15 @@ impl OpenAiCompatProvider {
     fn endpoint(&self) -> String {
         format!("{}/chat/completions", self.cfg.base_url.trim_end_matches('/'))
     }
-}
 
-#[async_trait]
-impl LlmProvider for OpenAiCompatProvider {
-    fn name(&self) -> &'static str {
-        "openai_compat"
-    }
-
-    async fn complete(
+    async fn send_messages(
         &self,
+        messages: serde_json::Value,
         req: &CompletionRequest,
     ) -> Result<CompletionResponse, ProviderError> {
         let body = serde_json::json!({
             "model": self.cfg.model,
-            "messages": [
-                {"role": "system", "content": req.system},
-                {"role": "user", "content": req.user}
-            ],
+            "messages": messages,
             "temperature": (req.temperature_percent as f64) / 100.0,
             "max_tokens": req.max_tokens,
             "response_format": if req.json_mode {
@@ -63,15 +55,9 @@ impl LlmProvider for OpenAiCompatProvider {
             .map_err(map_reqwest_error)?;
 
         let status = resp.status();
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(ProviderError::RateLimited);
-        }
-        if status.is_server_error() {
-            return Err(ProviderError::Server(format!("HTTP {}", status.as_u16())));
-        }
         if !status.is_success() {
             // 不读取响应体里的细节，避免把可能回显的提示词带进日志
-            return Err(ProviderError::Server(format!("HTTP {}", status.as_u16())));
+            return Err(status_to_error(status.as_u16()));
         }
 
         let raw: serde_json::Value = resp.json().await.map_err(|_| ProviderError::Malformed)?;
@@ -94,6 +80,44 @@ impl LlmProvider for OpenAiCompatProvider {
         };
 
         Ok(CompletionResponse { text, usage })
+    }
+}
+
+#[async_trait]
+impl LlmProvider for OpenAiCompatProvider {
+    fn name(&self) -> &'static str {
+        "openai_compat"
+    }
+
+    async fn complete(
+        &self,
+        req: &CompletionRequest,
+    ) -> Result<CompletionResponse, ProviderError> {
+        let messages = serde_json::json!([
+            {"role": "system", "content": req.system},
+            {"role": "user", "content": req.user}
+        ]);
+        self.send_messages(messages, req).await
+    }
+
+    async fn complete_chat(
+        &self,
+        req: &CompletionRequest,
+        history: &[adhd_domain::plan_chat::ChatTurn],
+    ) -> Result<CompletionResponse, ProviderError> {
+        // 消息顺序：system → 历史（旧→新）→ 当前 user。
+        let mut messages = Vec::with_capacity(history.len() + 2);
+        messages.push(serde_json::json!({"role": "system", "content": req.system}));
+        for turn in history {
+            let role = match turn.role {
+                adhd_domain::plan_chat::ChatRole::User => "user",
+                adhd_domain::plan_chat::ChatRole::Assistant => "assistant",
+            };
+            messages.push(serde_json::json!({"role": role, "content": turn.text}));
+        }
+        messages.push(serde_json::json!({"role": "user", "content": req.user}));
+        self.send_messages(serde_json::Value::Array(messages), req)
+            .await
     }
 }
 

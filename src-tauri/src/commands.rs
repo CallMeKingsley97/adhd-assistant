@@ -1,4 +1,4 @@
-//! 36 条 Tauri 命令：薄封装，业务逻辑全在 `adhd_shell::routes`。
+//! 42 条 Tauri 命令：薄封装，业务逻辑全在 `adhd_shell::routes`。
 //!
 //! 约定（api-docs.md）：
 //! - 全部 `async`，统一 `Result<T, AppError>`；
@@ -10,6 +10,8 @@ use adhd_domain::capture::{CaptureRequest, CaptureResult, Draft};
 use adhd_domain::error::AppError;
 use adhd_domain::evidence::{CompassionCtx, CompassionUtterance, DateRange, DayReview, EvidenceEvent};
 use adhd_domain::ids::{SessionId, TaskId};
+use adhd_domain::llm::{LlmProfileInput, LlmProfileSummary, LlmTestResult};
+use adhd_domain::plan_chat::{PlanChatReply, PlanChatRequest, PlanChatStatus};
 use adhd_domain::plan::{DayPlan, EnergyLevel, PlanItemInput, PlanSuggestion};
 use adhd_domain::session::Session;
 use adhd_domain::settings::{AppSettings, ConsentId, ConsentState, SettingsPatch};
@@ -310,6 +312,60 @@ pub async fn consent_set(
     routes::settings::set_consent(&state.ctx, consent_id, version, granted).await
 }
 
+// ── llm ────────────────────────────────────────────────────────────────────
+
+/// 保存（新建或更新）模型配置；只回显摘要，永不回显 Key。
+#[tauri::command]
+pub async fn llm_profile_save(
+    state: State<'_, TauriState>,
+    input: LlmProfileInput,
+) -> Result<LlmProfileSummary, AppError> {
+    routes::llm::save(&state.ctx, input).await
+}
+
+/// 删除模型配置；删除启用项会同时停用。
+#[tauri::command]
+pub async fn llm_profile_delete(state: State<'_, TauriState>, id: String) -> Result<(), AppError> {
+    routes::llm::delete(&state.ctx, id).await
+}
+
+/// 启用 / 停用某套模型配置（`null` 表示停用全部）。
+#[tauri::command]
+pub async fn llm_profile_activate(
+    state: State<'_, TauriState>,
+    id: Option<String>,
+) -> Result<(), AppError> {
+    routes::llm::activate(&state.ctx, id).await
+}
+
+/// 测试连接（只发 ping，不需要云端同意，不计数）。
+#[tauri::command]
+pub async fn llm_test_connection(
+    state: State<'_, TauriState>,
+    id: String,
+) -> Result<LlmTestResult, AppError> {
+    routes::llm::test_connection(&state.ctx, id).await
+}
+
+// ── plan chat ──────────────────────────────────────────────────────────────
+
+/// 今日对话状态（轮数 + 可用性）。
+#[tauri::command]
+pub async fn plan_chat_status(
+    state: State<'_, TauriState>,
+) -> Result<PlanChatStatus, AppError> {
+    routes::plan_chat::status(&state.ctx).await
+}
+
+/// 发送一轮规划对话；永不写计划。
+#[tauri::command]
+pub async fn plan_chat_send(
+    state: State<'_, TauriState>,
+    req: PlanChatRequest,
+) -> Result<PlanChatReply, AppError> {
+    routes::plan_chat::send(&state.ctx, req).await
+}
+
 // ── privacy ────────────────────────────────────────────────────────────────
 
 /// 导出全部数据。
@@ -370,7 +426,7 @@ pub async fn telemetry_event(
 
 /// 全部命令名（清单供测试核对数量、命名与命名空间覆盖）。
 #[cfg(test)]
-pub const COMMAND_NAMES: [&str; 36] = [
+pub const COMMAND_NAMES: [&str; 42] = [
     "capture_submit",
     "capture_draft_get",
     "capture_draft_save",
@@ -401,6 +457,12 @@ pub const COMMAND_NAMES: [&str; 36] = [
     "settings_get",
     "settings_set",
     "consent_set",
+    "llm_profile_save",
+    "llm_profile_delete",
+    "llm_profile_activate",
+    "llm_test_connection",
+    "plan_chat_status",
+    "plan_chat_send",
     "privacy_export",
     "privacy_delete_all",
     "crisis_check",
@@ -415,9 +477,9 @@ mod tests {
 
     #[test]
     fn command_count_matches_contract() {
-        // 技术方案 3.3.4 与 api-docs 冻结 36 条；`task_get` 已随任务返回步骤，
+        // 技术方案 §3.3.9 与 api-docs 冻结 42 条；`task_get` 已随任务返回步骤，
         // 不需要额外的步骤查询命令。
-        assert_eq!(COMMAND_NAMES.len(), 36);
+        assert_eq!(COMMAND_NAMES.len(), 42);
         let mut sorted = COMMAND_NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -437,7 +499,7 @@ mod tests {
     #[test]
     fn namespaces_match_design() {
         // (前缀, 该命名空间下应有的一条命令)。`system` 组的命令不带统一前缀。
-        let expected: [(&str, &str); 10] = [
+        let expected: [(&str, &str); 11] = [
             ("capture_", "capture_submit"),
             ("task_", "task_list"),
             ("breakdown_", "breakdown_begin"),
@@ -446,6 +508,7 @@ mod tests {
             ("plan_", "plan_get"),
             ("review_", "review_day"),
             ("settings_", "settings_get"),
+            ("llm_", "llm_profile_save"),
             ("privacy_", "privacy_export"),
             ("", "crisis_check"),
         ];
@@ -454,6 +517,10 @@ mod tests {
                 COMMAND_NAMES.iter().any(|n| *n == required),
                 "缺少命名空间 {ns} 的命令 {required}"
             );
+        }
+        // 规划对话 2 条
+        for name in ["plan_chat_status", "plan_chat_send"] {
+            assert!(COMMAND_NAMES.contains(&name), "缺少规划对话命令 {name}");
         }
         // system 组必须四条齐全
         for name in ["crisis_check", "bar_toggle", "window_show", "telemetry_event"] {

@@ -10,6 +10,7 @@ pub mod ai;
 pub mod blockers;
 pub mod consents;
 pub mod evidence;
+pub mod llm;
 pub mod plans;
 pub mod sessions;
 pub mod settings;

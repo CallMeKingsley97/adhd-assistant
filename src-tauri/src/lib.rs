@@ -1,6 +1,5 @@
 //! Tauri 应用入口。
 
-mod ai_bootstrap;
 mod bridge;
 mod commands;
 mod fullscreen;
@@ -43,6 +42,12 @@ macro_rules! handlers {
             commands::settings_get,
             commands::settings_set,
             commands::consent_set,
+            commands::llm_profile_save,
+            commands::llm_profile_delete,
+            commands::llm_profile_activate,
+            commands::llm_test_connection,
+            commands::plan_chat_status,
+            commands::plan_chat_send,
             commands::privacy_export,
             commands::privacy_delete_all,
             commands::crisis_check,

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use adhd_domain::error::{AppError, ErrorCode};
+use adhd_domain::llm::LlmProfileSummary;
 use adhd_domain::settings::{AppSettings, ConsentId, ConsentState, SettingsPatch};
 use adhd_store::repo::{consents, settings as repo};
 
@@ -34,25 +35,45 @@ pub struct SettingsSnapshot {
     /// （曾经就是前端 `"DELETE-ALL"` vs 后端 `"DELETE-ALL-DATA"`）。
     /// 这不是秘密——它的作用是防误触，不是防攻击。
     pub delete_confirm_token: String,
+    /// 模型配置摘要（**永不包含 Key**；无配置时为空数组）。
+    ///
+    /// 独立字段而不是塞进 `AppSettings`：`settings_set` 的 patch 面保持不变，
+    /// Key 不会因为设置读写路径外泄。
+    #[serde(default)]
+    pub llm_profiles: Vec<LlmProfileSummary>,
+    /// 当前启用的配置 id；停用时为 `None`（线上是 `null`）。
+    #[serde(default)]
+    pub llm_active_id: Option<String>,
 }
 
 /// 读取全量设置 + 同意状态。
 pub async fn get(ctx: &AppContext) -> Result<SettingsSnapshot, AppError> {
     let settings = ctx.settings_now();
-    let consents = ctx
-        .db
-        .read(|conn| {
-            let mut out = BTreeMap::new();
-            for id in ConsentId::ALL {
-                out.insert(id.as_str().to_string(), consents::get(conn, id)?);
-            }
-            Ok(out)
-        })?;
+    let crypto = ctx.crypto.clone();
+    let (consents, profiles, active_id) = ctx.db.read(move |conn| {
+        let mut out = BTreeMap::new();
+        for id in ConsentId::ALL {
+            out.insert(id.as_str().to_string(), consents::get(conn, id)?);
+        }
+        let profiles = adhd_store::repo::llm::load_profiles(conn, &crypto)?;
+        let active_id = adhd_store::repo::llm::active_id(conn)?;
+        Ok((out, profiles, active_id))
+    })?;
+    // 悬空启用项归一化为未启用：与 `routes::llm::load_all` 同口径。
+    // 否则配置密文不可解密时，快照会给出一个指向不存在配置的 active id，
+    // 前端据此显示「使用中」并误判为已配置（R2-003）。
+    let active_id = active_id.filter(|id| profiles.iter().any(|p| p.id == *id));
+    let llm_profiles = profiles
+        .iter()
+        .map(|p| p.summary(active_id.as_deref() == Some(p.id.as_str())))
+        .collect();
     Ok(SettingsSnapshot {
         settings,
         consents,
         consent_version: CONSENT_COPY_VERSION.to_string(),
         delete_confirm_token: crate::routes::privacy::expected_token().to_string(),
+        llm_profiles,
+        llm_active_id: active_id,
     })
 }
 
@@ -104,10 +125,8 @@ pub async fn set(ctx: &AppContext, patch: SettingsPatch) -> Result<AppSettings, 
             .await;
     }
     ctx.settings.replace(next.clone());
-    ctx.bus.emit_topic(
-        topic::SETTINGS_CHANGED,
-        serde_json::json!({ "keys": keys }),
-    );
+    ctx.bus
+        .emit_topic(topic::SETTINGS_CHANGED, serde_json::json!({ "keys": keys }));
 
     // 通知开关 / 悬浮条可见性这类需要平台配合的项
     if bar_visible_changed {
@@ -234,11 +253,7 @@ mod tests {
         // 缓存已更新
         assert!(get(&f.ctx).await.unwrap().settings.notifications_enabled);
         // 已落库
-        let loaded = f
-            .ctx
-            .db
-            .read(|c| repo::load(c))
-            .unwrap();
+        let loaded = f.ctx.db.read(|c| repo::load(c)).unwrap();
         assert!(loaded.notifications_enabled);
         assert_eq!(loaded.font_scale, 1.2);
     }
@@ -375,9 +390,14 @@ mod tests {
             assert!(!state.granted, "{} 默认未授予", id.as_str());
         }
 
-        set_consent(&f.ctx, ConsentId::Telemetry, CONSENT_COPY_VERSION.into(), true)
-            .await
-            .unwrap();
+        set_consent(
+            &f.ctx,
+            ConsentId::Telemetry,
+            CONSENT_COPY_VERSION.into(),
+            true,
+        )
+        .await
+        .unwrap();
         let snap = get(&f.ctx).await.unwrap();
         assert!(snap.consents["telemetry"].granted);
         assert!(!snap.consents["cloud_llm"].granted);
@@ -390,7 +410,10 @@ mod tests {
         // 所以只能在这里把「下发的令牌 == 校验的令牌」钉死。
         let f = fixture();
         let snap = get(&f.ctx).await.unwrap();
-        assert_eq!(snap.delete_confirm_token, crate::routes::privacy::expected_token());
+        assert_eq!(
+            snap.delete_confirm_token,
+            crate::routes::privacy::expected_token()
+        );
 
         // 用下发的令牌必须能真的删成功
         crate::routes::privacy::delete_all(
@@ -412,9 +435,14 @@ mod tests {
         let snap = get(&f.ctx).await.unwrap();
         assert_eq!(snap.consent_version, CONSENT_COPY_VERSION);
 
-        let state = set_consent(&f.ctx, ConsentId::SensitiveHealth, snap.consent_version, true)
-            .await
-            .expect("用下发的版本必须能成功写入");
+        let state = set_consent(
+            &f.ctx,
+            ConsentId::SensitiveHealth,
+            snap.consent_version,
+            true,
+        )
+        .await
+        .expect("用下发的版本必须能成功写入");
         assert!(state.granted);
         assert_eq!(state.version, CONSENT_COPY_VERSION);
     }
@@ -426,9 +454,14 @@ mod tests {
         // 更不能广播 `consent://required`——刚点完同意又被弹一次。
         let f = fixture();
         let mut rx = f.ctx.bus.subscribe();
-        set_consent(&f.ctx, ConsentId::CloudLlm, CONSENT_COPY_VERSION.into(), true)
-            .await
-            .unwrap();
+        set_consent(
+            &f.ctx,
+            ConsentId::CloudLlm,
+            CONSENT_COPY_VERSION.into(),
+            true,
+        )
+        .await
+        .unwrap();
 
         let event = rx.try_recv().expect("授予同意后必须广播设置变化");
         assert_eq!(event.topic, topic::SETTINGS_CHANGED);
@@ -444,11 +477,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn snapshot_normalizes_dangling_active_id() {
+        // R2-003：配置密文不可读 → 列表为空，但 llm.active_id 行仍在。
+        // 快照必须把它归一化为 null，否则前端会显示一个「使用中」的幽灵配置。
+        let f = fixture();
+        f.ctx
+            .db
+            .write_tx(|tx| {
+                tx.execute(
+                    "INSERT INTO settings (key, value_plain, value_enc, updated_at) VALUES (?1, ?2, NULL, ?3)",
+                    rusqlite::params![
+                        adhd_store::repo::llm::keys::LLM_ACTIVE_ID,
+                        "dangling-id",
+                        adhd_domain::now().to_rfc3339()
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let snap = get(&f.ctx).await.unwrap();
+        assert!(snap.llm_profiles.is_empty());
+        assert!(
+            snap.llm_active_id.is_none(),
+            "悬空启用项必须下发 null，不能让前端误以为已配置"
+        );
+    }
+
+    #[tokio::test]
     async fn revoking_cloud_llm_consent_disables_switch() {
         let f = fixture();
-        set_consent(&f.ctx, ConsentId::CloudLlm, CONSENT_COPY_VERSION.into(), true)
-            .await
-            .unwrap();
+        set_consent(
+            &f.ctx,
+            ConsentId::CloudLlm,
+            CONSENT_COPY_VERSION.into(),
+            true,
+        )
+        .await
+        .unwrap();
         set(
             &f.ctx,
             SettingsPatch {
@@ -460,9 +525,14 @@ mod tests {
         .unwrap();
         assert!(get(&f.ctx).await.unwrap().settings.cloud_llm_enabled);
 
-        set_consent(&f.ctx, ConsentId::CloudLlm, CONSENT_COPY_VERSION.into(), false)
-            .await
-            .unwrap();
+        set_consent(
+            &f.ctx,
+            ConsentId::CloudLlm,
+            CONSENT_COPY_VERSION.into(),
+            false,
+        )
+        .await
+        .unwrap();
         assert!(
             !get(&f.ctx).await.unwrap().settings.cloud_llm_enabled,
             "撤回同意必须同步关闭云端开关"

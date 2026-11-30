@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plan-chat-status"
+description = "Enables the plan_chat_status command without any pre-configured scope."
+commands.allow = ["plan_chat_status"]
+
+[[permission]]
+identifier = "deny-plan-chat-status"
+description = "Denies the plan_chat_status command without any pre-configured scope."
+commands.deny = ["plan_chat_status"]

@@ -28,5 +28,10 @@
   "timer.endAt": "Ends around {time}",
   "timer.overtime": "Time is up. It can stay like this.",
   "ledger.empty": "No entries today. Rest is allowed too.",
-  "disclaimer": "This is not a medical tool and does not replace professional help. If things feel heavy, reach out to someone you trust or call the local crisis line."
+  "disclaimer": "This is not a medical tool and does not replace professional help. If things feel heavy, reach out to someone you trust or call the local crisis line.",
+  "error.llm_not_configured": "No model is set up yet. Add one in settings first.",
+  "error.llm_connection_failed": "Cannot reach the model service. Check the URL and key.",
+  "error.llm_config_invalid": "The model URL or key is wrong. Check it and retry.",
+  "error.plan_draft_invalid": "The AI plan used tasks or times that are not available, so it was not applied.",
+  "consent.cloud_llm_disabled": "Cloud AI is allowed, but the switch is off. Turn it on in Settings, then come back."
 }

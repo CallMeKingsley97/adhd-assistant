@@ -10,6 +10,7 @@ import type {
   EnergyLevel,
   EvidenceKind,
   FinishOutcome,
+  LlmProtocol,
   SessionState,
   ToneStyle,
 } from "./ipc";
@@ -126,10 +127,10 @@ export const CONSENT_COPY: Record<ConsentId, ConsentCopy> = {
   cloud_llm: {
     id: "cloud_llm",
     title: "需要你的同意",
-    what: "为了生成更细的步骤，需要把这段文字（已隐藏链接与号码）发送给境内的 AI 服务。",
-    why: "AI 只负责把步骤写得更细，规则拆解始终可用。",
-    protect: "内容按次使用，不进入训练；只发给境内服务。",
-    refuse: "不发送也能用简化模式，功能不打折。",
+    what: "为了生成更细的步骤和今日安排，需要把你今天计划里的任务标题、时长和对话内容（已隐藏链接与号码）发送给你配置的 AI 服务。",
+    why: "AI 只负责把步骤写得更细、帮你安排今天，规则拆解始终可用。",
+    protect: "内容按次使用，不进入训练；只发给设置里启用的那一个 AI 服务。",
+    refuse: "不发送也能用简化模式与手动安排，功能不打折。",
     rejectLabel: "不同意（用简化模式）",
     agreeLabel: "同意",
   },
@@ -164,10 +165,38 @@ export const CONSENT_ORDER: ConsentId[] = [
 
 export const CONSENT_NAME: Record<ConsentId, string> = {
   sensitive_health: "敏感健康信息",
-  cloud_llm: "云端 AI 拆解",
+  cloud_llm: "云端 AI",
   cloud_asr: "云端语音转写",
   telemetry: "匿名使用统计",
 };
+
+/**
+ * 模型协议元数据（设置表单的分段选项与列表徽标共用）。
+ *
+ * `baseUrlHint` 直接给出带 API 前缀的示例：两种协议都要求 baseUrl 含前缀
+ * （OpenAI 兼容含 `/v1`，Anthropic 含 `/v1`），写错只会在「测试连接」时
+ * 得到 404，用户很难自己看出原因。
+ */
+export const LLM_PROTOCOL_META: Record<
+  LlmProtocol,
+  { label: string; hint: string; baseUrlHint: string }
+> = {
+  openai_compat: {
+    label: "OpenAI 兼容",
+    hint: "通义、豆包、DeepSeek、Ollama 等",
+    baseUrlHint: "https://api.example.com/v1",
+  },
+  anthropic_messages: {
+    label: "Anthropic",
+    hint: "Claude Messages 原生协议",
+    baseUrlHint: "https://api.anthropic.com/v1",
+  },
+};
+
+export const LLM_PROTOCOL_ORDER: LlmProtocol[] = ["openai_compat", "anthropic_messages"];
+
+/** 最多保存的模型配置数量（与后端 `MAX_LLM_PROFILES` 一致）。 */
+export const MAX_LLM_PROFILES = 8;
 
 export const COMPASSION_TAG_LABEL: Record<string, string> = {
   fact: "事实",

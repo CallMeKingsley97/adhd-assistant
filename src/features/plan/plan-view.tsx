@@ -23,6 +23,7 @@ import { useSettingsStore } from "../../store/settings.store";
 import { useTasksStore } from "../../store/tasks.store";
 import { useUiStore } from "../../store/ui.store";
 import { EnergyPicker } from "./energy-picker";
+import { PlanChatPanel } from "./plan-chat-panel";
 
 type Stage = "auto" | "energy" | "pick";
 
@@ -271,6 +272,15 @@ export function PlanView({ onStarted }: PlanViewProps) {
             <p className="t-caption mt-1.5 text-ink-2">
               挑几件最想留给今天的事；选不下时，留一件也可以。
             </p>
+          </div>
+
+          <div className="px-5 pt-4 sm:px-7">
+            <PlanChatPanel
+              candidates={candidates}
+              picked={picked}
+              energy={energyChoice}
+              capacity={capacity}
+            />
           </div>
 
           {candidates.length === 0 ? (

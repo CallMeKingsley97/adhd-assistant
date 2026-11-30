@@ -268,3 +268,69 @@ pub fn seed_task_with_status(
 pub fn seed_ready_task(ctx: &AppContext, title: &str) -> TaskId {
     seed_task_with_status(ctx, title, TaskStatus::Ready)
 }
+
+/// 固定输出的假聊天运行时：记录调用次数与最近一次请求，供门控测试断言
+/// 「未同意/危机时根本没有调用运行时」。
+pub struct FakeChatRuntime {
+    /// 被调用的次数（成功进入 `plan_chat` 才 +1）。
+    pub calls: std::sync::atomic::AtomicUsize,
+    /// 最近一次请求的 allowed taskId 数。
+    pub last_allowed: std::sync::Mutex<Vec<String>>,
+    /// 最近一次请求的 history 条数（验证服务端截断）。
+    pub last_history_len: std::sync::atomic::AtomicUsize,
+    /// 最近一次请求 history 首条的角色（验证首条为 user）。
+    pub last_history_first_role: std::sync::Mutex<Option<adhd_domain::plan_chat::ChatRole>>,
+    /// 返回值；`None` 时返回 E015。
+    pub reply: std::sync::Mutex<Option<crate::ai_runtime::PlanChatOutcome>>,
+}
+
+impl Default for FakeChatRuntime {
+    fn default() -> Self {
+        Self {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            last_allowed: std::sync::Mutex::new(Vec::new()),
+            last_history_len: std::sync::atomic::AtomicUsize::new(0),
+            last_history_first_role: std::sync::Mutex::new(None),
+            reply: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::ai_runtime::AiRuntime for FakeChatRuntime {
+    fn available(&self) -> bool {
+        true
+    }
+
+    async fn enhance(
+        &self,
+        _req: &crate::ai_runtime::EnhanceRequest,
+    ) -> Result<crate::ai_runtime::EnhanceOutcome, adhd_domain::error::AppError> {
+        Err(adhd_domain::error::AppError::new(
+            adhd_domain::error::ErrorCode::E015,
+        ))
+    }
+
+    async fn plan_chat(
+        &self,
+        req: &crate::ai_runtime::PlanChatRunRequest,
+    ) -> Result<crate::ai_runtime::PlanChatOutcome, adhd_domain::error::AppError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut allowed) = self.last_allowed.lock() {
+            *allowed = req.allowed_task_ids.iter().map(|id| id.to_string()).collect();
+        }
+        self.last_history_len
+            .store(req.history.len(), std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut role) = self.last_history_first_role.lock() {
+            *role = req.history.first().map(|turn| turn.role);
+        }
+        if let Ok(reply) = self.reply.lock() {
+            if let Some(outcome) = reply.clone() {
+                return Ok(outcome);
+            }
+        }
+        Err(adhd_domain::error::AppError::new(
+            adhd_domain::error::ErrorCode::E015,
+        ))
+    }
+}

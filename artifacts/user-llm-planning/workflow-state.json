@@ -5,14 +5,14 @@
   "run_mode": "auto",
   "runtime_mode": "ide",
   "size_class": "large",
-  "current_stage": "TASK-02",
-  "last_event": "TASK-02_completed",
-  "next_target": "developer",
+  "current_stage": "TASK-05",
+  "last_event": "TASK-05_completed",
+  "next_target": "leader",
   "last_error": null,
   "workspace_root": "/Users/kingsley/Documents/code/rust/adhd-assistant",
   "artifacts_dir": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning",
   "created_at": "2026-11-30T16:19:40+08:00",
-  "updated_at": "2026-11-30T17:39:15+08:00",
+  "updated_at": "2026-12-01T00:40:39+08:00",
   "project_config": {
     "name": "adhd-assistant",
     "default_branch": "main",
@@ -58,8 +58,8 @@
       "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning/02-design/tech-design.md",
       "artifact_http": null,
       "execution_plan_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning/02-design/execution-plan.md",
-      "review_result": "pending_manual_gate",
-      "review_comment": null,
+      "review_result": "passed",
+      "review_comment": "用户确认方案并批准进入 TASK-03",
       "retry_count": 0,
       "started_at": "2026-11-30T16:35:33+08:00",
       "completed_at": "2026-11-30T17:39:15+08:00",
@@ -73,57 +73,80 @@
       }
     },
     "TASK-03": {
-      "status": "pending",
+      "status": "completed",
       "executor": "developer",
       "description": "代码实现（并行 spawn sub-developer）",
-      "artifact_path": null,
+      "artifact_path": "artifacts/user-llm-planning/03-code/change-report.md",
       "artifact_http": null,
       "parallel_tasks_summary": null,
-      "review_result": null,
+      "review_result": "ready_for_review",
       "review_comment": null,
-      "retry_count": 0,
-      "started_at": null,
-      "completed_at": null,
-      "self_check": null
+      "retry_count": 2,
+      "started_at": "2026-11-30T21:53:13+08:00",
+      "completed_at": "2026-11-30T22:39:35+08:00",
+      "self_check": {
+        "cargo_test": "423 passed / 0 failed / 2 ignored (verified independently)",
+        "round": 3
+      },
+      "api_docs_path": "artifacts/user-llm-planning/03-code/api-docs.md",
+      "api_docs_generated": true
     },
     "CODE-REVIEW": {
-      "status": "pending",
+      "status": "completed",
       "executor": "code-reviewer",
       "description": "代码审查（规范、安全、性能、SQL 等）",
-      "artifact_path": null,
+      "artifact_path": "artifacts/user-llm-planning/03-code/review-report.md",
       "artifact_http": null,
-      "review_result": null,
-      "review_comment": null,
-      "retry_count": 0,
-      "started_at": null,
-      "completed_at": null,
-      "self_check": null
+      "review_result": "passed",
+      "review_comment": "第三轮：P0 0 / P1 0 / P2 12；R2-001~003 全部闭合",
+      "retry_count": 2,
+      "started_at": "2026-11-30T22:39:35+08:00",
+      "completed_at": "2026-11-30T23:10:45+08:00",
+      "self_check": {
+        "p0": 0,
+        "p1": 3,
+        "p2": 11,
+        "round": 2,
+        "cr_closed": "CR-001..005 all closed"
+      }
     },
     "TASK-04": {
-      "status": "pending",
+      "status": "completed",
       "executor": "test-engineer",
       "description": "根据项目现有体系补充并执行必要测试",
-      "artifact_path": null,
+      "artifact_path": "artifacts/user-llm-planning/04-e2e/test-report.md",
       "artifact_http": null,
       "review_result": null,
       "review_comment": null,
       "retry_count": 0,
-      "started_at": null,
-      "completed_at": null,
-      "self_check": null
+      "started_at": "2026-11-30T23:10:45+08:00",
+      "completed_at": "2026-12-01T00:01:38+08:00",
+      "self_check": {
+        "rust_tests": "453 passed / 0 failed / 2 ignored (verified independently)",
+        "mock_assertions": "48/48",
+        "new_cases": 30,
+        "frontend": "typecheck/lint/build pass",
+        "blocked": 0,
+        "not_run": "真实端点联调（缺凭据）"
+      }
     },
     "TASK-05": {
-      "status": "pending",
+      "status": "completed",
       "executor": "knowledge-engineer",
       "description": "知识沉淀",
-      "artifact_path": null,
+      "artifact_path": "artifacts/user-llm-planning/05-knowledge/knowledge-report.md",
       "artifact_http": null,
       "review_result": null,
       "review_comment": null,
       "retry_count": 0,
-      "started_at": null,
-      "completed_at": null,
-      "self_check": null
+      "started_at": "2026-12-01T00:01:38+08:00",
+      "completed_at": "2026-12-01T00:40:39+08:00",
+      "self_check": {
+        "skill": "knowledge-distillation",
+        "entries": 17,
+        "chapters": 15,
+        "global_kb": "artifacts/knowledge/user-llm-planning.md"
+      }
     },
     "PHASE-0": {
       "status": "completed",
@@ -136,6 +159,11 @@
         "codebase": "Tauri 2 + Rust workspace，已有 OpenAI 兼容 LLM 基础设施（环境变量注入）",
         "size_reason": "跨 domain/store/intelligence/shell/Tauri/前端五层，新增设置与对话两条链路，涉及密钥安全与计划落库"
       }
+    },
+    "leader": {
+      "status": "in_progress",
+      "executor": "leader",
+      "started_at": "2026-12-01T00:40:39+08:00"
     }
   },
   "decisions": [
@@ -159,6 +187,135 @@
       "stage": "TASK-02",
       "at": "2026-11-30T17:39:15+08:00",
       "detail": "TASK-02_completed 为人工门禁；等待用户确认方案后进入 TASK-03"
+    },
+    {
+      "kind": "manual_gate_passed",
+      "stage": "TASK-02",
+      "at": "2026-11-30T18:50:11+08:00",
+      "detail": "用户确认技术方案与 execution-plan，批准进入 TASK-03"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "devflow-developer",
+      "agent_id": "a6ebe081ac7a5d7de",
+      "at": "2026-11-30T18:50:31+08:00"
+    },
+    {
+      "kind": "TASK-03_completed",
+      "stage": "TASK-03",
+      "role": "developer",
+      "at": "2026-11-30T20:11:07+08:00",
+      "detail": "6 PT 单会话串行落地；主线程独立复跑 cargo test(413) 与前端 typecheck/lint/build 均通过；白名单外仅 auto-generated 权限文件"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "devflow-code-reviewer",
+      "agent_id": "ad7788d4b1a01093d",
+      "at": "2026-11-30T20:12:41+08:00"
+    },
+    {
+      "kind": "CODE-REVIEW_review",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "result": "failed",
+      "at": "2026-11-30T21:15:41+08:00",
+      "detail": "P0 1 / P1 4 / P2 9；报告 03-code/review-report.md"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "devflow-developer",
+      "agent_id": "ae727ec96e6e39e5c",
+      "at": "2026-11-30T21:16:07+08:00",
+      "detail": "修复轮：CR-001 P0 + CR-002~005 P1"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "devflow-code-reviewer",
+      "agent_id": "a79e82a818ea693e5",
+      "at": "2026-11-30T21:31:14+08:00",
+      "detail": "第二轮审查（复核 CR-001~005 闭合 + 回归）"
+    },
+    {
+      "kind": "CODE-REVIEW_review",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "result": "failed",
+      "at": "2026-11-30T21:52:53+08:00",
+      "round": 2,
+      "detail": "P0 0 / P1 3 / P2 11；CR-001~005 闭合；新增 R2-001~003"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "devflow-developer",
+      "agent_id": "a1babb76d004c8390",
+      "at": "2026-11-30T21:53:13+08:00",
+      "detail": "第二轮修复：R2-001~003"
+    },
+    {
+      "kind": "TASK-03_fix_round",
+      "stage": "TASK-03",
+      "role": "developer",
+      "round": 3,
+      "at": "2026-11-30T22:39:35+08:00",
+      "summary": "R2-001~003 全部修复；423 tests passed"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "devflow-code-reviewer",
+      "agent_id": "aa038eaf67da36b12",
+      "at": "2026-11-30T22:40:51+08:00",
+      "detail": "第三轮收尾审查"
+    },
+    {
+      "kind": "CODE-REVIEW_review",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "result": "passed",
+      "round": 3,
+      "at": "2026-11-30T23:10:45+08:00",
+      "detail": "P0 0 / P1 0 / P2 12"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-04",
+      "role": "test-engineer",
+      "agent_type": "devflow-test-engineer",
+      "agent_id": "ac2d097c2c912e3a9",
+      "at": "2026-11-30T23:12:22+08:00"
+    },
+    {
+      "kind": "TASK-04_completed",
+      "stage": "TASK-04",
+      "role": "test-engineer",
+      "at": "2026-12-01T00:01:38+08:00",
+      "detail": "30 新增用例；453 passed；5 项 P2 观察（不阻塞）"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-05",
+      "role": "knowledge-engineer",
+      "agent_type": "devflow-knowledge-engineer",
+      "agent_id": "a02bf4ed667c15790",
+      "at": "2026-12-01T00:03:29+08:00"
+    },
+    {
+      "kind": "TASK-05_completed",
+      "stage": "TASK-05",
+      "role": "knowledge-engineer",
+      "at": "2026-12-01T00:40:39+08:00",
+      "detail": "17 条经验并入 15 章节；全局库 artifacts/knowledge/user-llm-planning.md"
     }
   ],
   "summary": {

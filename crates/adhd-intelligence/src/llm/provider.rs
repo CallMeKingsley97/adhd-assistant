@@ -49,13 +49,14 @@ impl ProviderConfig {
     pub const DEFAULT_FIRST_TOKEN_TIMEOUT_MS: u64 = 3_000;
 
     /// 做最小校验：不打印密钥，只校验非空与 URL 形态。
+    ///
+    /// URL 白名单与 `adhd_domain::llm::base_url_is_allowed` 同源：前缀匹配会被
+    /// `127.0.0.1.evil.com`、`localhost@evil.com` 这类构造域名绕过。
     pub fn validate(&self) -> Result<(), ProviderError> {
         if self.base_url.trim().is_empty() {
             return Err(ProviderError::Config("base_url 未配置".into()));
         }
-        if !self.base_url.starts_with("https://") && !self.base_url.starts_with("http://127.0.0.1")
-            && !self.base_url.starts_with("http://localhost")
-        {
+        if !adhd_domain::llm::base_url_is_allowed(&self.base_url) {
             return Err(ProviderError::Config(
                 "base_url 必须是 https，或指向本机 http".into(),
             ));
@@ -96,9 +97,7 @@ pub struct CompletionRequest {
     pub json_mode: bool,
     pub temperature_percent: u8,
     pub max_tokens: u32,
-}
-
-impl CompletionRequest {
+}impl CompletionRequest {
     /// 重试时降温 0.2（以百分比表达，避免浮点）。
     pub fn cooled_down(&self) -> Self {
         Self {
@@ -118,6 +117,20 @@ pub struct CompletionResponse {
 /// 流式回调：每收到一段增量文本调用一次。
 pub type StreamSink<'a> = &'a mut (dyn FnMut(&str) + Send);
 
+/// HTTP 状态码 → `ProviderError` 的统一映射（两个真实 Provider 共用）。
+///
+/// 错误文本只含状态码，**不读响应体**：响应体可能回显用户提示词，
+/// 读出来就会进 tracing。
+pub fn status_to_error(status: u16) -> ProviderError {
+    match status {
+        // Anthropic 过载用 529；OpenAI 侧限流用 429。
+        429 | 529 => ProviderError::RateLimited,
+        400 | 401 | 403 | 404 => ProviderError::Config(format!("HTTP {status}")),
+        500..=599 => ProviderError::Server(format!("HTTP {status}")),
+        _ => ProviderError::Server(format!("HTTP {status}")),
+    }
+}
+
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
     fn name(&self) -> &'static str;
@@ -127,6 +140,36 @@ pub trait LlmProvider: Send + Sync {
         &self,
         req: &CompletionRequest,
     ) -> Result<CompletionResponse, ProviderError>;
+
+    /// 多轮调用：`history` 为「当前 user 之前」的消息，顺序从旧到新。
+    ///
+    /// 默认实现把历史按「用户：/助手：」折叠进 user，仅作为测试替身兜底；
+    /// 真实 Provider 必须覆写，把 role 语义传给服务端。
+    async fn complete_chat(
+        &self,
+        req: &CompletionRequest,
+        history: &[adhd_domain::plan_chat::ChatTurn],
+    ) -> Result<CompletionResponse, ProviderError> {
+        let mut folded = String::new();
+        for turn in history {
+            let prefix = match turn.role {
+                adhd_domain::plan_chat::ChatRole::User => "用户：",
+                adhd_domain::plan_chat::ChatRole::Assistant => "助手：",
+            };
+            folded.push_str(prefix);
+            folded.push_str(turn.text.trim());
+            folded.push('\n');
+        }
+        folded.push_str(&req.user);
+        self.complete(&CompletionRequest {
+            system: req.system.clone(),
+            user: folded,
+            json_mode: req.json_mode,
+            temperature_percent: req.temperature_percent,
+            max_tokens: req.max_tokens,
+        })
+        .await
+    }
 
     /// 流式调用。默认实现退化为一次性返回（便于 mock 与测试）。
     async fn complete_streaming(
@@ -186,10 +229,31 @@ mod tests {
 
     #[test]
     fn allows_localhost_http_for_dev() {
-        for url in ["http://127.0.0.1:8080/v1", "http://localhost:11434/v1"] {
+        for url in [
+            "http://127.0.0.1:8080/v1",
+            "http://localhost:11434/v1",
+            "http://[::1]:11434/v1",
+        ] {
             let mut c = cfg();
             c.base_url = url.into();
             assert!(c.validate().is_ok(), "{url} 应允许用于本地模型");
+        }
+    }
+
+    #[test]
+    fn rejects_host_prefix_and_userinfo_bypasses() {
+        // 前缀匹配放行过的两种构造：host 实际是 evil.com。
+        for url in [
+            "http://127.0.0.1.evil.com/v1",
+            "http://localhost.evil.com/v1",
+            "http://localhost@evil.com/v1",
+        ] {
+            let mut c = cfg();
+            c.base_url = url.into();
+            assert!(
+                c.validate().is_err(),
+                "{url} 会把 Key 明文发往远程主机，必须拒绝"
+            );
         }
     }
 
@@ -218,5 +282,67 @@ mod tests {
             completion_tokens: 450,
         };
         assert_eq!(u.total(), 1050);
+    }
+
+    #[test]
+    fn status_mapping_matches_contract() {
+        // 技术方案 §3.3.3：429/529 → 限流；400/401/403/404 → 配置；5xx → 服务端。
+        for status in [429u16, 529] {
+            assert_eq!(status_to_error(status), ProviderError::RateLimited);
+        }
+        for status in [400u16, 401, 403, 404] {
+            assert!(matches!(status_to_error(status), ProviderError::Config(_)));
+        }
+        for status in [500u16, 502, 503, 599] {
+            assert!(matches!(status_to_error(status), ProviderError::Server(_)));
+        }
+        assert!(matches!(status_to_error(418), ProviderError::Server(_)));
+        // 错误文本只含状态码
+        assert!(!status_to_error(401).to_string().contains("key"));
+    }
+
+    struct EchoProvider;
+
+    #[async_trait]
+    impl LlmProvider for EchoProvider {
+        fn name(&self) -> &'static str {
+            "echo"
+        }
+        async fn complete(
+            &self,
+            req: &CompletionRequest,
+        ) -> Result<CompletionResponse, ProviderError> {
+            Ok(CompletionResponse {
+                text: req.user.clone(),
+                usage: TokenUsage::default(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn default_complete_chat_folds_history_into_user() {
+        use adhd_domain::plan_chat::{ChatRole, ChatTurn};
+        let provider = EchoProvider;
+        let req = CompletionRequest {
+            system: "sys".into(),
+            user: "最新一句".into(),
+            json_mode: false,
+            temperature_percent: 40,
+            max_tokens: 100,
+        };
+        let history = vec![
+            ChatTurn {
+                role: ChatRole::User,
+                text: "第一句".into(),
+            },
+            ChatTurn {
+                role: ChatRole::Assistant,
+                text: "回一句".into(),
+            },
+        ];
+        let out = provider.complete_chat(&req, &history).await.unwrap();
+        assert!(out.text.contains("用户：第一句"));
+        assert!(out.text.contains("助手：回一句"));
+        assert!(out.text.ends_with("最新一句"), "当前 user 必须排在末尾");
     }
 }

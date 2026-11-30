@@ -254,7 +254,7 @@ pub fn spawn_loops(ctx: AppContext) -> tokio::task::JoinHandle<()> {
                 _ = quota.tick() => {
                     // 配额按本地自然日重置：跨过零点就清零，而不是满 24 小时。
                     let today = ctx.clock.today_local().to_string();
-                    if let Some(ai) = ctx.ai.as_ref() {
+                    if let Some(ai) = ctx.ai_now() {
                         ai.reset_daily_budget(&today);
                     }
                 }

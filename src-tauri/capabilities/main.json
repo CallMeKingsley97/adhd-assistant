@@ -49,6 +49,9 @@
     "allow-settings-set",
     "allow-consent-set",
 
+    "allow-plan-chat-status",
+    "allow-plan-chat-send",
+
     "allow-privacy-export",
     "allow-privacy-delete-all",
 

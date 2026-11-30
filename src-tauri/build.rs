@@ -43,6 +43,14 @@ const APP_COMMANDS: &[&str] = &[
     "settings_get",
     "settings_set",
     "consent_set",
+    // llm（设置窗：模型连接）
+    "llm_profile_save",
+    "llm_profile_delete",
+    "llm_profile_activate",
+    "llm_test_connection",
+    // plan chat（主窗：规划对话）
+    "plan_chat_status",
+    "plan_chat_send",
     "privacy_export",
     "privacy_delete_all",
     // system

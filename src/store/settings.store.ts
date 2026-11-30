@@ -2,7 +2,13 @@
 import { create } from "zustand";
 
 import { errorMessage } from "../lib/errors";
-import type { AppSettings, ConsentId, ConsentState, SettingsPatch } from "../lib/ipc";
+import type {
+  AppSettings,
+  ConsentId,
+  ConsentState,
+  LlmProfileSummary,
+  SettingsPatch,
+} from "../lib/ipc";
 import { ipc } from "../lib/ipc";
 
 interface SettingsState {
@@ -12,6 +18,15 @@ interface SettingsState {
   consentVersion: string | null;
   /** 后端下发的删除确认令牌；`privacy_delete_all` 必须用它。 */
   deleteConfirmToken: string | null;
+  /**
+   * 模型配置摘要（**永不包含 apiKey**）。
+   *
+   * 独立于 `settings`：它是快照的加性字段，不属于 `AppSettings` 的 patch 面；
+   * 混进 settings 会让 `settings_set` 的语义变模糊。
+   */
+  llmProfiles: LlmProfileSummary[];
+  /** 当前启用的配置 id；停用时为 null。 */
+  llmActiveId: string | null;
   loading: boolean;
   error: string | null;
   load: () => Promise<void>;
@@ -26,18 +41,29 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   consents: {},
   consentVersion: null,
   deleteConfirmToken: null,
+  llmProfiles: [],
+  llmActiveId: null,
   loading: true,
   error: null,
 
   async load() {
     try {
       const snapshot = await ipc.settingsGet();
-      const { consents, consentVersion, deleteConfirmToken, ...settings } = snapshot;
+      const {
+        consents,
+        consentVersion,
+        deleteConfirmToken,
+        llmProfiles,
+        llmActiveId,
+        ...settings
+      } = snapshot;
       set({
         settings,
         consents: consents ?? get().consents,
         consentVersion: consentVersion ?? get().consentVersion,
         deleteConfirmToken: deleteConfirmToken ?? get().deleteConfirmToken,
+        llmProfiles: llmProfiles ?? [],
+        llmActiveId: llmActiveId ?? null,
         loading: false,
         error: null,
       });

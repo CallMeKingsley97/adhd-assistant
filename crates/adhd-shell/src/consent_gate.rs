@@ -86,6 +86,22 @@ pub fn gate_on_db(
         .with_consent(consent_id.as_str(), CONSENT_COPY_VERSION))
 }
 
+/// 云端 LLM 前置（DB 版）：同意 + 用户开关双闸。任一不满足都返回 E010 并广播
+/// `consent://required`，供 `plan_chat_send` 这类「拿不到读连接」的命令使用。
+pub fn gate_cloud_llm_on_db(
+    db: &adhd_store::DbClient,
+    bus: &EventBus,
+    cloud_llm_enabled: bool,
+) -> Result<(), AppError> {
+    gate_on_db(db, bus, ConsentId::CloudLlm)?;
+    if !cloud_llm_enabled {
+        return Err(AppError::new(ErrorCode::E010)
+            .with_key("consent.cloud_llm_disabled")
+            .with_consent(ConsentId::CloudLlm.as_str(), CONSENT_COPY_VERSION));
+    }
+    Ok(())
+}
+
 /// 云端 LLM 前置：同意 + 用户开关双闸。任一不满足都返回 E010。
 pub fn gate_cloud_llm(
     conn: &rusqlite::Connection,

@@ -55,6 +55,28 @@ pub trait UsageSink: Send + Sync {
     fn record(&self, day: &str);
 }
 
+/// 一次规划对话的输入（技术方案 §3.3.4）。
+#[derive(Debug, Clone)]
+pub struct PlanChatRunRequest {
+    pub system: String,
+    pub user: String,
+    pub history: Vec<adhd_domain::plan_chat::ChatTurn>,
+    /// 服务端重算出的候选 taskId（草稿唯一放行依据）。
+    pub allowed_task_ids: Vec<TaskId>,
+    /// 发送前被遮蔽的敏感片段（PII 回显检查用，禁止写日志）。
+    pub redacted_fragments: Vec<String>,
+    /// 最多尝试次数（固定 2：首次 + 降温重试 1 次）。
+    pub max_attempts: u32,
+}
+
+/// 规划对话的输出。
+#[derive(Debug, Clone)]
+pub struct PlanChatOutcome {
+    pub reply: String,
+    pub draft: Option<adhd_domain::plan_chat::PlanDraft>,
+    pub draft_error_key: Option<String>,
+}
+
 /// AI 增强能力。实现者负责调用 Provider、校验输出、按预算限流。
 #[async_trait]
 pub trait AiRuntime: Send + Sync {
@@ -71,6 +93,12 @@ pub trait AiRuntime: Send + Sync {
 
     /// 全库清空后恢复额度。默认空实现。
     fn reset_usage(&self) {}
+
+    /// 规划对话。默认返回 E015，测试替身无需实现。
+    async fn plan_chat(&self, _req: &PlanChatRunRequest) -> Result<PlanChatOutcome, AppError> {
+        Err(AppError::new(adhd_domain::error::ErrorCode::E015)
+            .with_detail("plan chat not supported"))
+    }
 }
 
 /// 在后台推进一次增强，并通过事件回填结果。
@@ -78,7 +106,7 @@ pub trait AiRuntime: Send + Sync {
 /// 调用点在「规则结果已经返回给前端之后」。无论成功失败，规则结果都已经在
 /// 前端展示，所以这里不需要也不应该把错误抛给用户。
 pub fn spawn_enhancement(ctx: &crate::AppContext, req: EnhanceRequest) {
-    let Some(runtime) = ctx.ai.clone() else {
+    let Some(runtime) = ctx.ai_now() else {
         return;
     };
     if !runtime.available() {
@@ -135,6 +163,8 @@ pub struct ProviderRuntime {
     provider: Arc<dyn LlmProvider>,
     /// 日配额与并发闸门。没有它，一次循环重拆就能把当日额度烧穿。
     budget: adhd_intelligence::llm::budget::Budget,
+    /// 规划对话专用预算：无日配额、并发 1（与 capture 的 2 并发隔离）。
+    chat_budget: adhd_intelligence::llm::budget::Budget,
     /// 重试与超时参数（按粒度可放宽总时长）。
     policy: adhd_intelligence::llm::budget::BudgetPolicy,
     /// 用量落库（可选；测试替身可以没有）。
@@ -148,6 +178,7 @@ impl ProviderRuntime {
             provider,
             // MVP 只有 Free 档；付费档位接入后由设置驱动。
             budget: Budget::new(Plan::Free),
+            chat_budget: Budget::unmetered(),
             policy: BudgetPolicy::default(),
             usage: None,
         }
@@ -159,6 +190,7 @@ impl ProviderRuntime {
         Self {
             provider,
             budget: Budget::with_day(Plan::Free, used_today, today),
+            chat_budget: Budget::unmetered(),
             policy: BudgetPolicy::default(),
             usage: None,
         }
@@ -175,6 +207,22 @@ impl ProviderRuntime {
         self.budget
             .quota()
             .saturating_sub(self.budget.used_today())
+    }
+}
+
+/// Provider 错误 → 统一错误码（技术方案 §3.3.3 映射表）。
+fn provider_error_to_app(err: &adhd_intelligence::llm::provider::ProviderError) -> AppError {
+    use adhd_domain::error::ErrorCode;
+    use adhd_intelligence::llm::provider::ProviderError;
+    match err {
+        ProviderError::Config(_) => {
+            AppError::new(ErrorCode::E001).with_key("error.llm_config_invalid")
+        }
+        ProviderError::RateLimited => AppError::new(ErrorCode::E014),
+        ProviderError::Network => AppError::new(ErrorCode::E006),
+        ProviderError::Timeout => AppError::new(ErrorCode::E007),
+        ProviderError::Malformed => AppError::new(ErrorCode::E008),
+        ProviderError::Server(_) => AppError::new(ErrorCode::E007),
     }
 }
 
@@ -247,8 +295,15 @@ impl AiRuntime for ProviderRuntime {
                 tokio::time::sleep(policy.backoff(attempt - 1)).await;
                 completion_req = completion_req.cooled_down();
             }
-            match self.provider.complete(&completion_req).await {
-                Ok(completion) => {
+            // 业务总超时：HTTP 客户端超时放宽到 25s，但「增强 8s / L3 12s」的
+            // 既有承诺必须由这里兜住，否则弱网下增强会拖到 25 秒。
+            let attempt_result = tokio::time::timeout(
+                policy.total_timeout,
+                self.provider.complete(&completion_req),
+            )
+            .await;
+            match attempt_result {
+                Ok(Ok(completion)) => {
                     match validate::validate_breakdown(&completion.text, req.task_id, &redacted) {
                         Ok(validated) => {
                             // Guard 在函数结束时 drop，归还并发位；额度已计入。
@@ -271,26 +326,102 @@ impl AiRuntime for ProviderRuntime {
                         }
                     }
                 }
-                Err(err) => {
-                    let code = match err {
-                        adhd_intelligence::llm::provider::ProviderError::Timeout => {
-                            adhd_domain::error::ErrorCode::E007
-                        }
-                        adhd_intelligence::llm::provider::ProviderError::RateLimited => {
-                            adhd_domain::error::ErrorCode::E014
-                        }
-                        adhd_intelligence::llm::provider::ProviderError::Network => {
-                            adhd_domain::error::ErrorCode::E006
-                        }
-                        _ => adhd_domain::error::ErrorCode::E007,
-                    };
-                    last_err = Some(AppError::new(code).with_detail(err.to_string()));
+                Ok(Err(err)) => {
+                    let app = provider_error_to_app(&err);
+                    // 配置错误重试没有意义（Key/地址不会自己变对）。
+                    last_err = Some(app);
+                    if matches!(
+                        err,
+                        adhd_intelligence::llm::provider::ProviderError::Config(_)
+                    ) {
+                        break;
+                    }
+                }
+                Err(_elapsed) => {
+                    last_err = Some(AppError::new(adhd_domain::error::ErrorCode::E007)
+                        .with_detail("增强请求超时"));
                 }
             }
         }
         drop(guard);
         Err(last_err.unwrap_or_else(|| {
             AppError::new(adhd_domain::error::ErrorCode::E007).with_detail("AI 增强未完成")
+        }))
+    }
+
+    async fn plan_chat(&self, req: &PlanChatRunRequest) -> Result<PlanChatOutcome, AppError> {
+        use adhd_domain::error::ErrorCode;
+        use adhd_intelligence::llm::provider::CompletionRequest;
+        use adhd_intelligence::llm::{validate, PlanChatValidationCtx};
+
+        // 不抢 capture 的 40/日 配额，也不写 `ai_usage`：
+        // `chat_budget` 只做并发闸门（1），保证两个窗口同时聊天时排队。
+        let guard = self.chat_budget.acquire_unmetered().await?;
+
+        let mut completion_req = CompletionRequest {
+            system: req.system.clone(),
+            user: req.user.clone(),
+            json_mode: true,
+            temperature_percent: 50,
+            max_tokens: 900,
+        };
+        let policy = self.chat_budget.policy();
+        let attempts = req.max_attempts.max(1);
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &req.allowed_task_ids,
+            redacted: &req.redacted_fragments,
+        };
+
+        let mut last_err: Option<AppError> = None;
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                tokio::time::sleep(policy.backoff(attempt - 1)).await;
+                completion_req = completion_req.cooled_down();
+            }
+            let result = tokio::time::timeout(
+                policy.total_timeout,
+                self.provider
+                    .complete_chat(&completion_req, &req.history),
+            )
+            .await;
+            match result {
+                Ok(Ok(completion)) => match validate::validate_plan_chat(&completion.text, &ctx) {
+                    Ok(validated) => {
+                        drop(guard);
+                        // 草稿语义非法也视为本次调用成功：回复可用，
+                        // 只把草稿置空并带上 error key（不因草稿丢弃回复）。
+                        return Ok(PlanChatOutcome {
+                            reply: validated.reply,
+                            draft: validated.draft,
+                            draft_error_key: validated.draft_error_key,
+                        });
+                    }
+                    Err(err) => {
+                        last_err = Some(
+                            AppError::new(ErrorCode::E008).with_detail(err.to_string()),
+                        );
+                    }
+                },
+                Ok(Err(err)) => {
+                    let app = provider_error_to_app(&err);
+                    last_err = Some(app);
+                    if matches!(
+                        err,
+                        adhd_intelligence::llm::provider::ProviderError::Config(_)
+                    ) {
+                        break;
+                    }
+                }
+                Err(_elapsed) => {
+                    last_err = Some(
+                        AppError::new(ErrorCode::E007).with_detail("规划对话请求超时"),
+                    );
+                }
+            }
+        }
+        drop(guard);
+        Err(last_err.unwrap_or_else(|| {
+            AppError::new(ErrorCode::E007).with_detail("规划对话未完成")
         }))
     }
 }
@@ -342,6 +473,208 @@ mod tests {
             tone: adhd_domain::settings::ToneStyle::Gentle,
             hint: None,
         }
+    }
+
+    // ── ProviderRuntime::plan_chat ─────────────────────────────────────────
+    //
+    // 规划对话是本次需求新增的最关键路径：重试、降温、错误码映射、不写用量。
+    // 这些契约不在 `routes::plan_chat` 的测试里（那里用的是假运行时）。
+
+    fn chat_req(allowed: Vec<TaskId>) -> PlanChatRunRequest {
+        PlanChatRunRequest {
+            system: "系统提示".into(),
+            user: "帮我安排今天".into(),
+            history: vec![],
+            allowed_task_ids: allowed,
+            redacted_fragments: vec![],
+            max_attempts: 2,
+        }
+    }
+
+    /// 按脚本依次返回结果的 Provider，记录每次请求的温度。
+    struct ScriptedProvider {
+        replies: std::sync::Mutex<std::collections::VecDeque<Result<String, ProviderError>>>,
+        temperatures: std::sync::Mutex<Vec<u8>>,
+        chat_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ScriptedProvider {
+        fn new(replies: Vec<Result<String, ProviderError>>) -> Self {
+            Self {
+                replies: std::sync::Mutex::new(replies.into()),
+                temperatures: std::sync::Mutex::new(Vec::new()),
+                chat_calls: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl LlmProvider for ScriptedProvider {
+        fn name(&self) -> &'static str {
+            "scripted"
+        }
+        async fn complete(
+            &self,
+            _req: &CompletionRequest,
+        ) -> Result<CompletionResponse, ProviderError> {
+            Err(ProviderError::Malformed)
+        }
+        async fn complete_chat(
+            &self,
+            req: &CompletionRequest,
+            _history: &[adhd_domain::plan_chat::ChatTurn],
+        ) -> Result<CompletionResponse, ProviderError> {
+            self.chat_calls.fetch_add(1, Ordering::SeqCst);
+            self.temperatures.lock().unwrap().push(req.temperature_percent);
+            let next = self.replies.lock().unwrap().pop_front();
+            match next {
+                Some(Ok(text)) => Ok(CompletionResponse {
+                    text,
+                    usage: TokenUsage::default(),
+                }),
+                Some(Err(err)) => Err(err),
+                None => Err(ProviderError::Malformed),
+            }
+        }
+    }
+
+    use adhd_intelligence::llm::provider::{CompletionRequest, CompletionResponse, ProviderError, TokenUsage};
+    use std::sync::atomic::Ordering;
+
+    #[tokio::test]
+    async fn plan_chat_returns_validated_reply_and_draft() {
+        let allowed = vec![TaskId::new(), TaskId::new()];
+        let raw = serde_json::json!({
+            "reply": "可以先做二十五分钟。很多人也会这样。要不要先开个头？",
+            "draft": {"items": [
+                {"task_id": allowed[0].to_string(), "bucket": "must", "planned_min": 25}
+            ]}
+        })
+        .to_string();
+        let provider = std::sync::Arc::new(ScriptedProvider::new(vec![Ok(raw)]));
+        let runtime = ProviderRuntime::new(provider.clone());
+
+        let out = runtime.plan_chat(&chat_req(allowed.clone())).await.unwrap();
+        assert!(out.draft.is_some(), "合法草稿必须返回");
+        assert!(out.draft_error_key.is_none());
+        assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn plan_chat_invalid_draft_keeps_reply_without_retry() {
+        // 草稿语义非法是「调用成功」：不重试、不丢弃回复，只带 error key。
+        let allowed = vec![TaskId::new()];
+        let raw = serde_json::json!({
+            "reply": "先挑一件开始。",
+            "draft": {"items": [
+                {"task_id": TaskId::new().to_string(), "bucket": "must", "planned_min": 25}
+            ]}
+        })
+        .to_string();
+        let provider = std::sync::Arc::new(ScriptedProvider::new(vec![Ok(raw)]));
+        let runtime = ProviderRuntime::new(provider.clone());
+
+        let out = runtime.plan_chat(&chat_req(allowed)).await.unwrap();
+        assert!(out.draft.is_none());
+        assert_eq!(
+            out.draft_error_key.as_deref(),
+            Some("error.plan_draft_invalid")
+        );
+        assert_eq!(out.reply, "先挑一件开始。", "回复必须保留");
+        assert_eq!(
+            provider.chat_calls.load(Ordering::SeqCst),
+            1,
+            "草稿非法不应触发重试"
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_chat_retries_invalid_json_with_cooler_temperature() {
+        // 外层非法（非 JSON）→ E008，重试一次并降温 20。
+        let allowed = vec![TaskId::new()];
+        let good = serde_json::json!({"reply": "先做五分钟。", "draft": null}).to_string();
+        let provider = std::sync::Arc::new(ScriptedProvider::new(vec![
+            Ok("这不是 JSON".into()),
+            Ok(good),
+        ]));
+        let runtime = ProviderRuntime::new(provider.clone());
+
+        let out = runtime.plan_chat(&chat_req(allowed)).await.unwrap();
+        assert_eq!(out.reply, "先做五分钟。");
+        assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 2, "必须重试一次");
+        let temps = provider.temperatures.lock().unwrap().clone();
+        assert_eq!(temps, vec![50, 30], "重试必须降温");
+    }
+
+    #[tokio::test]
+    async fn plan_chat_exhausted_retries_returns_e008() {
+        let provider = std::sync::Arc::new(ScriptedProvider::new(vec![
+            Ok("坏".into()),
+            Ok("还是坏".into()),
+        ]));
+        let runtime = ProviderRuntime::new(provider.clone());
+        let err = runtime.plan_chat(&chat_req(vec![])).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::E008);
+        assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn plan_chat_config_error_is_not_retried() {
+        // 401/403（Config）重试没有意义：必须只调用一次并映射为 E001。
+        let provider = std::sync::Arc::new(ScriptedProvider::new(vec![Err(
+            ProviderError::Config("HTTP 401".into()),
+        )]));
+        let runtime = ProviderRuntime::new(provider.clone());
+        let err = runtime.plan_chat(&chat_req(vec![])).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::E001);
+        assert_eq!(err.message_key, "error.llm_config_invalid");
+        assert_eq!(
+            provider.chat_calls.load(Ordering::SeqCst),
+            1,
+            "配置错误不得重试"
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_chat_maps_rate_limit_and_network_errors() {
+        for (provider_err, expected) in [
+            (ProviderError::RateLimited, ErrorCode::E014),
+            (ProviderError::Network, ErrorCode::E006),
+            (ProviderError::Timeout, ErrorCode::E007),
+            (ProviderError::Server("HTTP 500".into()), ErrorCode::E007),
+        ] {
+            let provider = std::sync::Arc::new(ScriptedProvider::new(vec![
+                Err(provider_err.clone()),
+                Err(provider_err.clone()),
+            ]));
+            let runtime = ProviderRuntime::new(provider);
+            let err = runtime.plan_chat(&chat_req(vec![])).await.unwrap_err();
+            assert_eq!(err.code, expected, "{provider_err:?} 的错误码映射不符");
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_chat_never_consumes_capture_quota_or_usage_sink() {
+        // 规划对话不写 ai_usage：UsageSink 一次都不能被调用，
+        // 且 capture 预算的 40/日 不受影响。
+        struct CountingSink(std::sync::atomic::AtomicUsize);
+        impl UsageSink for CountingSink {
+            fn record(&self, _day: &str) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let sink = std::sync::Arc::new(CountingSink(std::sync::atomic::AtomicUsize::new(0)));
+        let good = serde_json::json!({"reply": "好的。", "draft": null}).to_string();
+        let provider = std::sync::Arc::new(ScriptedProvider::new(vec![Ok(good.clone()), Ok(good)]));
+        let runtime = ProviderRuntime::new(provider).with_usage_sink(sink.clone());
+
+        runtime.plan_chat(&chat_req(vec![])).await.unwrap();
+        assert_eq!(
+            sink.0.load(Ordering::SeqCst),
+            0,
+            "规划对话不得写 ai_usage"
+        );
+        assert_eq!(runtime.remaining_quota(), 40, "capture 配额不得被消耗");
     }
 
     struct FixedRuntime;

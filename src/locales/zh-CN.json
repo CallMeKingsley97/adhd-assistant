@@ -28,5 +28,10 @@
   "timer.endAt": "预计 {time} 结束",
   "timer.overtime": "时间到了，也可以就这样",
   "ledger.empty": "今天没有记录。休息也是可以的一天。",
-  "disclaimer": "这不是医疗工具，也不替代专业帮助。如果此刻很难受，请联系你信任的人，或拨打心理援助热线 12356。"
+  "disclaimer": "这不是医疗工具，也不替代专业帮助。如果此刻很难受，请联系你信任的人，或拨打心理援助热线 12356。",
+  "error.llm_not_configured": "还没有可用的模型，先到设置里添加一个。",
+  "error.llm_connection_failed": "连不上这个模型服务，检查地址和 Key 后再试。",
+  "error.llm_config_invalid": "模型地址或 Key 不对，检查后再试。",
+  "error.plan_draft_invalid": "AI 给的安排里有不可用的任务或时间，这次没有采用。",
+  "consent.cloud_llm_disabled": "云端 AI 已经同意了，但开关关着。去设置里打开「云端 AI」再回来。"
 }

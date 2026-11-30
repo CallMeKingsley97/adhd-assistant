@@ -142,7 +142,7 @@ pub fn load(conn: &Connection) -> Result<AppSettings, StoreError> {
     })
 }
 
-fn put_plain_in_tx(
+pub(crate) fn put_plain_in_tx(
     tx: &Transaction<'_>,
     key: &str,
     value: &str,
@@ -157,7 +157,7 @@ fn put_plain_in_tx(
     Ok(())
 }
 
-fn put_enc_in_tx(
+pub(crate) fn put_enc_in_tx(
     tx: &Transaction<'_>,
     crypto: &crate::crypto::Crypto,
     key: &str,
@@ -283,6 +283,47 @@ pub fn get_plain(conn: &Connection, key: &str) -> Result<Option<String>, StoreEr
 /// 事务内读取单项明文（供命令在同一事务里读-改-写）。
 pub fn get_plain_in_tx(tx: &Transaction<'_>, key: &str) -> Result<Option<String>, StoreError> {
     read_plain_tx(tx, key)
+}
+
+/// 事务内读取并解密单项加密值；不存在、未加密或解密失败均返回 `None`。
+///
+/// 供 `repo::llm` 等模块复用 `settings` 表的 `value_enc` 约定，避免各模块
+/// 各自拼 DDL。解密失败**不**抛出：密钥暂时不可用时上层按「无配置」降级。
+pub(crate) fn get_enc_in_tx(
+    tx: &Transaction<'_>,
+    crypto: &crate::crypto::Crypto,
+    key: &str,
+) -> Result<Option<String>, StoreError> {
+    let blob: Option<Option<Vec<u8>>> = tx
+        .query_row(
+            "SELECT value_enc FROM settings WHERE key = ?1",
+            params![key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(blob) = blob.flatten() else {
+        return Ok(None);
+    };
+    Ok(crypto.decrypt_str_lossy(&blob, &aad("settings", "value_enc", key)))
+}
+
+/// 读取并解密单项加密值（非事务版本）；语义同 [`get_enc_in_tx`]。
+pub(crate) fn get_enc(
+    conn: &Connection,
+    crypto: &crate::crypto::Crypto,
+    key: &str,
+) -> Result<Option<String>, StoreError> {
+    let blob: Option<Option<Vec<u8>>> = conn
+        .query_row(
+            "SELECT value_enc FROM settings WHERE key = ?1",
+            params![key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(blob) = blob.flatten() else {
+        return Ok(None);
+    };
+    Ok(crypto.decrypt_str_lossy(&blob, &aad("settings", "value_enc", key)))
 }
 
 /// 变更的键名列表（供 `settings://changed` 事件只广播变化项）。

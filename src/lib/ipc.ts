@@ -1,5 +1,5 @@
 /**
- * IPC 契约的 TypeScript 镜像（36 条命令，10 个命名空间）。
+ * IPC 契约的 TypeScript 镜像（42 条命令，11 个命名空间）。
  *
  * 唯一事实来源：artifacts/adhd-assistant/02-design/tech-design.md §3.3.4 与
  * crates/adhd-domain 的 serde 形态（字段 camelCase、枚举 snake_case）。
@@ -400,6 +400,101 @@ export interface ConsentState {
   grantedAt?: IsoTimestamp | null;
 }
 
+// ── 模型连接与规划对话（技术方案 §3.3）─────────────────────────────────────
+
+export type LlmProtocol = "openai_compat" | "anthropic_messages";
+
+/** 设置页列表使用的配置摘要：**只有 hasApiKey，永远没有 Key 本身**。 */
+export interface LlmProfileSummary {
+  id: string;
+  name: string;
+  protocol: LlmProtocol;
+  /** 必须包含 API 前缀（如 `https://api.openai.com/v1`）。 */
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  active: boolean;
+}
+
+/**
+ * 保存配置的输入。
+ *
+ * - `id = null/undefined` 表示新建；
+ * - `apiKey = null/undefined` 表示更新时保留旧 Key（新建时必须给出）。
+ */
+export interface LlmProfileInput {
+  id?: string | null;
+  name: string;
+  protocol: LlmProtocol;
+  baseUrl: string;
+  model: string;
+  apiKey?: string | null;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  latencyMs: number;
+  model: string;
+  protocol: LlmProtocol;
+}
+
+export type ChatRole = "user" | "assistant";
+
+export interface ChatTurn {
+  role: ChatRole;
+  text: string;
+}
+
+export interface PlanChatCandidate {
+  taskId: TaskId;
+  title: string;
+  estMin?: number | null;
+}
+
+/**
+ * 今日上下文。`capacityMin` 会由服务端按 `energy` 重算并忽略客户端值，
+ * 前端填写只是为了本地展示一致。
+ */
+export interface PlanChatContext {
+  energy: EnergyLevel;
+  capacityMin: number;
+  candidates: PlanChatCandidate[];
+  selected: PlanItemInput[];
+}
+
+/** 前端持有全量会话；首条与末条必须是 `user`。 */
+export interface PlanChatRequest {
+  messages: ChatTurn[];
+  context: PlanChatContext;
+}
+
+export interface PlanDraft {
+  items: PlanItemInput[];
+  note?: string | null;
+}
+
+export interface PlanChatReply {
+  reply: string;
+  draft?: PlanDraft | null;
+  /** 草稿被拒时的 i18n key（`error.plan_draft_invalid`）；回复仍然有效。 */
+  draftErrorKey?: string | null;
+  roundsToday: number;
+}
+
+export interface PlanChatStatus {
+  roundsToday: number;
+  day: DateString;
+  /** 当前后端是否有可用的聊天运行时（配置、启用项或环境变量兜底）。 */
+  available: boolean;
+  /**
+   * 是否有用户显式启用（或环境变量兜底）的模型来源。
+   *
+   * 与 `available` 的区别：启用项构建失败时 `configured = true && available = false`；
+   * 仅环境变量部署时两者都为 `true`（快照 `llmActiveId` 为空也不代表未配置）。
+   */
+  configured: boolean;
+}
+
 /**
  * 契约补充（已在 03-code/frontend-needs.md 记录）：`settings_get` 除设置本身外
  * 还应带回授权状态；否则重启后隐私页无法显示“已同意/未同意”，会重复询问。
@@ -423,6 +518,10 @@ export interface SettingsSnapshot extends AppSettings {
    * 后端 `"DELETE-ALL-DATA"`）。界面上「请输入 XXX」必须显示这个值。
    */
   deleteConfirmToken?: string;
+  /** 模型配置摘要（无配置时为空数组；**永不包含 apiKey**）。 */
+  llmProfiles?: LlmProfileSummary[];
+  /** 当前启用的配置 id；停用时为 `null`。 */
+  llmActiveId?: string | null;
 }
 
 /**
@@ -536,7 +635,7 @@ export interface UpdateAvailablePayload {
   version: string;
 }
 
-/** 36 条 wire 命令名（与 §3.3.4 表逐项一致）。 */
+/** 42 条 wire 命令名（与 §3.3.9 表逐项一致）。 */
 export const IPC_COMMAND_NAMES = [
   "capture_submit",
   "capture_draft_get",
@@ -568,6 +667,12 @@ export const IPC_COMMAND_NAMES = [
   "settings_get",
   "settings_set",
   "consent_set",
+  "llm_profile_save",
+  "llm_profile_delete",
+  "llm_profile_activate",
+  "llm_test_connection",
+  "plan_chat_status",
+  "plan_chat_send",
   "privacy_export",
   "privacy_delete_all",
   "crisis_check",
@@ -639,6 +744,18 @@ export const ipc = {
   settingsSet: (patch: SettingsPatch) => call<AppSettings>("settings_set", { patch }),
   consentSet: (consentId: ConsentId, version: string, granted: boolean) =>
     call<ConsentState>("consent_set", { consentId, version, granted }),
+
+  // llm.*（设置窗）
+  llmProfileSave: (input: LlmProfileInput) =>
+    call<LlmProfileSummary>("llm_profile_save", { input }),
+  llmProfileDelete: (id: string) => call<void>("llm_profile_delete", { id }),
+  llmProfileActivate: (id: string | null) =>
+    call<void>("llm_profile_activate", { id }),
+  llmTestConnection: (id: string) => call<LlmTestResult>("llm_test_connection", { id }),
+
+  // plan chat.*（主窗）
+  planChatStatus: () => call<PlanChatStatus>("plan_chat_status"),
+  planChatSend: (req: PlanChatRequest) => call<PlanChatReply>("plan_chat_send", { req }),
 
   // privacy.*
   privacyExport: (dest: ExportPath, includeSensitive: boolean) =>

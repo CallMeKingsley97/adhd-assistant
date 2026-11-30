@@ -12,5 +12,6 @@ pub mod sanitize;
 pub mod validate;
 
 pub use validate::{
-    validate_breakdown, validate_compassion, validate_intervention, ValidatedOutcome,
+    validate_breakdown, validate_compassion, validate_intervention, validate_plan_chat,
+    PlanChatValidationCtx, ValidatedOutcome, ValidatedPlanChat, PLAN_DRAFT_INVALID_KEY,
 };

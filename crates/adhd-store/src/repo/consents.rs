@@ -45,7 +45,10 @@ pub fn set_in_tx(
 }
 
 /// 协议版本常量（供上层传参，避免散落魔法字符串）。
-pub const COPY_VERSION: &str = "v1";
+///
+/// v2：文案覆盖「任务标题、时长与对话内容会发送给所配置的 AI 服务」，
+/// 旧同意因此失效并要求重新确认（合规要求，见技术方案 §3.3.10）。
+pub const COPY_VERSION: &str = "v2";
 
 /// 读取单项同意状态；未记录时返回「未授予 + version 0」。
 pub fn get(conn: &Connection, consent_id: ConsentId) -> Result<ConsentState, StoreError> {
@@ -92,6 +95,6 @@ mod tests {
 
     #[test]
     fn copy_version_is_versioned() {
-        assert_eq!(COPY_VERSION, "v1", "文案版本变更时必须同步升版");
+        assert_eq!(COPY_VERSION, "v2", "文案版本变更时必须同步升版");
     }
 }

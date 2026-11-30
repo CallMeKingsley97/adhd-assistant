@@ -335,11 +335,184 @@ pub fn rule_intervention_alt(action: &str, est_min: u16) -> InterventionAlt {
         action: action.to_string(),
         est_min,
     }
-}
-
-/// 卡点类型解析（供 JSON 输入用）。
+}/// 卡点类型解析（供 JSON 输入用）。
 pub fn parse_blocker(s: &str) -> Option<BlockerType> {
     BlockerType::ALL.into_iter().find(|b| b.as_str() == s)
+}
+
+/// 规划对话草稿的合法错误 key（前端据此展示提示并保留回复）。
+pub const PLAN_DRAFT_INVALID_KEY: &str = "error.plan_draft_invalid";
+
+/// 草稿校验上下文。
+pub struct PlanChatValidationCtx<'a> {
+    /// 服务端重算出的候选 taskId 集合（唯一放行依据）。
+    pub allowed_task_ids: &'a [adhd_domain::ids::TaskId],
+    /// 发送前被遮蔽的敏感片段（用于回显检查，不进日志）。
+    pub redacted: &'a [String],
+}
+
+/// 校验后的规划对话结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedPlanChat {
+    pub reply: String,
+    pub draft: Option<adhd_domain::plan_chat::PlanDraft>,
+    pub draft_error_key: Option<String>,
+}
+
+/// 校验规划对话输出（技术方案 §3.3.8）。
+///
+/// 外层问题（非 JSON / reply 缺失或超长 / 禁用词 / 医疗表述 / PII 回显）
+/// 返回 `Err`，由运行时降温重试；**草稿语义非法**不丢弃回复：
+/// 返回 `draft = None` + `draft_error_key`。
+pub fn validate_plan_chat(
+    raw: &str,
+    ctx: &PlanChatValidationCtx<'_>,
+) -> Result<ValidatedPlanChat, ValidationError> {
+    use adhd_domain::plan_chat::{MAX_REPLY_CHARS};
+
+    // 1. 去掉首尾空白与 ```json 围栏
+    let cleaned = strip_json_fence(raw.trim());
+    let v: serde_json::Value =
+        serde_json::from_str(cleaned).map_err(|_| ValidationError::NotJson)?;
+
+    // 2. reply 必须为非空字符串且不超长
+    let reply = v
+        .get("reply")
+        .and_then(|r| r.as_str())
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .ok_or_else(|| ValidationError::Schema("reply 缺失或为空".into()))?;
+    if reply.chars().count() > MAX_REPLY_CHARS {
+        return Err(ValidationError::Schema("reply 超长".into()));
+    }
+
+    // 3. 禁用词 / 医疗表述 / PII 回显
+    for w in adhd_domain::evidence::FORBIDDEN_PRAISE_WORDS {
+        if reply.contains(w) {
+            return Err(ValidationError::ForbiddenWording(w.to_string()));
+        }
+    }
+    if has_medical_advice(reply) {
+        return Err(ValidationError::Semantic("含医疗表述".into()));
+    }
+    if echoes_pii(reply, ctx.redacted) {
+        return Err(ValidationError::PiiEcho);
+    }
+
+    // 4. draft 缺失或 null → 无草稿
+    let Some(draft_value) = v.get("draft").filter(|d| !d.is_null()) else {
+        return Ok(ValidatedPlanChat {
+            reply: reply.to_string(),
+            draft: None,
+            draft_error_key: None,
+        });
+    };
+
+    // 5. 草稿语义校验：非法一律返回 draft=None + draft_error_key，不返回 Err
+    match parse_plan_draft(draft_value, ctx.allowed_task_ids) {
+        Ok(draft) => Ok(ValidatedPlanChat {
+            reply: reply.to_string(),
+            draft: Some(draft),
+            draft_error_key: None,
+        }),
+        Err(_) => Ok(ValidatedPlanChat {
+            reply: reply.to_string(),
+            draft: None,
+            draft_error_key: Some(PLAN_DRAFT_INVALID_KEY.to_string()),
+        }),
+    }
+}
+
+/// 去掉首尾的 ``` / ```json 围栏（模型常见的包装）。
+fn strip_json_fence(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix("```") else {
+        return trimmed;
+    };
+    // 去掉 ```json / ```JSON 等语言标记
+    let rest = rest
+        .strip_prefix("json")
+        .or_else(|| rest.strip_prefix("JSON"))
+        .or_else(|| rest.strip_prefix("Json"))
+        .unwrap_or(rest)
+        .trim_start();
+    rest.strip_suffix("```").map(str::trim).unwrap_or(rest)
+}
+
+/// 解析草稿；任何语义问题都返回 `Err(())`（错误 key 由调用方统一给出）。
+fn parse_plan_draft(
+    value: &serde_json::Value,
+    allowed_task_ids: &[adhd_domain::ids::TaskId],
+) -> Result<adhd_domain::plan_chat::PlanDraft, ()> {
+    use adhd_domain::plan::Bucket;
+    use adhd_domain::plan::PlanItemInput;
+    use adhd_domain::plan_chat::{PlanDraft, MAX_DRAFT_ITEMS, MAX_DRAFT_NOTE_CHARS};
+    use adhd_domain::task::Step;
+    let items = value.get("items").and_then(|i| i.as_array()).ok_or(())?;
+    if items.is_empty() || items.len() > MAX_DRAFT_ITEMS {
+        return Err(());
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let task_id_str = item
+            .get("task_id")
+            .or_else(|| item.get("taskId"))
+            .and_then(|t| t.as_str())
+            .ok_or(())?;
+        let task_id: adhd_domain::ids::TaskId = task_id_str.parse().map_err(|_| ())?;
+        if !allowed_task_ids.contains(&task_id) {
+            return Err(());
+        }
+        if !seen.insert(task_id) {
+            return Err(());
+        }
+        let bucket = match item
+            .get("bucket")
+            .and_then(|b| b.as_str())
+            .ok_or(())?
+        {
+            "must" => Bucket::Must,
+            "want" => Bucket::Want,
+            "tiny" => Bucket::Tiny,
+            _ => return Err(()),
+        };
+        let raw_min = item
+            .get("planned_min")
+            .or_else(|| item.get("plannedMin"))
+            .and_then(|m| m.as_u64())
+            .ok_or(())?;
+        let raw_min = u16::try_from(raw_min).map_err(|_| ())?;
+        // 模型必须直接给出合法档位：不静默归一化（技术方案 §3.3.8 与
+        // PT-03 acceptance 一致——planned_min=7 视为草稿非法）。
+        if raw_min == 0 || raw_min > 480 || !Step::EST_MIN_TIERS.contains(&raw_min) {
+            return Err(());
+        }
+        let planned_min = raw_min;
+        out.push(PlanItemInput {
+            task_id,
+            bucket,
+            planned_min,
+        });
+    }
+
+    let note = match value.get("note") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(note) => {
+            let note = note.as_str().ok_or(())?.trim();
+            if note.chars().count() > MAX_DRAFT_NOTE_CHARS {
+                return Err(());
+            }
+            if note.is_empty() {
+                None
+            } else {
+                Some(note.to_string())
+            }
+        }
+    };
+
+    Ok(PlanDraft { items: out, note })
 }
 
 #[cfg(test)]
@@ -552,5 +725,250 @@ mod tests {
         let raw = r#"{"structure_tags":["fact","common_humanity","optional_next_step"],"text":"你今天打开了那个文档，虽然只写了三行。很多人对这个任务都会这样。要不要只做两分钟？"}"#;
         let out = validate_compassion(raw).unwrap();
         assert!(matches!(out, ValidatedOutcome::Accepted(_)));
+    }
+
+    // ── validate_plan_chat ────────────────────────────────────────────────
+
+    fn allowed() -> Vec<adhd_domain::ids::TaskId> {
+        vec![adhd_domain::ids::TaskId::new(), adhd_domain::ids::TaskId::new()]
+    }
+
+    fn chat_raw(reply: &str, draft: serde_json::Value) -> String {
+        serde_json::json!({"reply": reply, "draft": draft}).to_string()
+    }
+
+    fn valid_draft(ids: &[adhd_domain::ids::TaskId]) -> serde_json::Value {
+        serde_json::json!({
+            "items": [
+                {"task_id": ids[0].to_string(), "bucket": "must", "planned_min": 25},
+                {"task_id": ids[1].to_string(), "bucket": "tiny", "planned_min": 2}
+            ],
+            "note": "先做必须的那件"
+        })
+    }
+
+    #[test]
+    fn plan_chat_accepts_reply_without_draft() {
+        let ids = allowed();
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &[],
+        };
+        let out = validate_plan_chat(&chat_raw("今天先做一件就好。", serde_json::Value::Null), &ctx)
+            .unwrap();
+        assert!(out.draft.is_none());
+        assert!(out.draft_error_key.is_none());
+        assert_eq!(out.reply, "今天先做一件就好。");
+    }
+
+    #[test]
+    fn plan_chat_parses_json_fence() {
+        let ids = allowed();
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &[],
+        };
+        let raw = format!(
+            "```json\n{}\n```",
+            chat_raw("可以从最小的一件开始。", valid_draft(&ids))
+        );
+        let out = validate_plan_chat(&raw, &ctx).unwrap();
+        let draft = out.draft.expect("围栏内 JSON 必须能解析出草稿");
+        assert_eq!(draft.items.len(), 2);
+        assert_eq!(draft.items[1].planned_min, 2);
+        assert_eq!(draft.note.as_deref(), Some("先做必须的那件"));
+    }
+
+    #[test]
+    fn plan_chat_rejects_outer_problems() {
+        let ids = allowed();
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &[],
+        };
+        assert_eq!(validate_plan_chat("not json", &ctx).unwrap_err(), ValidationError::NotJson);
+        assert!(matches!(
+            validate_plan_chat(&chat_raw("", serde_json::Value::Null), &ctx).unwrap_err(),
+            ValidationError::Schema(_)
+        ));
+        assert!(matches!(
+            validate_plan_chat(&chat_raw("你真棒", serde_json::Value::Null), &ctx).unwrap_err(),
+            ValidationError::ForbiddenWording(_)
+        ));
+        assert!(matches!(
+            validate_plan_chat(&chat_raw("可以先吃药再安排", serde_json::Value::Null), &ctx)
+                .unwrap_err(),
+            ValidationError::Semantic(_)
+        ));
+    }
+
+    #[test]
+    fn plan_chat_rejects_pii_echo() {
+        let ids = allowed();
+        let redacted = vec!["13900001111".to_string()];
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &redacted,
+        };
+        assert_eq!(
+            validate_plan_chat(&chat_raw("打给 13900001111", serde_json::Value::Null), &ctx)
+                .unwrap_err(),
+            ValidationError::PiiEcho
+        );
+    }
+
+    #[test]
+    fn plan_chat_reply_length_boundary() {
+        use adhd_domain::plan_chat::MAX_REPLY_CHARS;
+        let ids = allowed();
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &[],
+        };
+        // 正好 1200 字可以，1201 字必须按 Schema 拒绝（触发降温重试）。
+        let exact = "好".repeat(MAX_REPLY_CHARS);
+        assert!(validate_plan_chat(&chat_raw(&exact, serde_json::Value::Null), &ctx).is_ok());
+        let over = "好".repeat(MAX_REPLY_CHARS + 1);
+        assert!(matches!(
+            validate_plan_chat(&chat_raw(&over, serde_json::Value::Null), &ctx).unwrap_err(),
+            ValidationError::Schema(_)
+        ));
+    }
+
+    #[test]
+    fn plan_chat_draft_null_variants_are_treated_as_absent() {
+        let ids = allowed();
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &[],
+        };
+        // `draft` 缺失、null 都必须视为「没有草稿」，而不是 schema 错误。
+        for raw in [
+            r#"{"reply":"先做一件。"}"#.to_string(),
+            r#"{"reply":"先做一件。","draft":null}"#.to_string(),
+            r#"{"reply":"先做一件。","draft":null,"note":"ignored"}"#.to_string(),
+        ] {
+            let out = validate_plan_chat(&raw, &ctx).unwrap();
+            assert!(out.draft.is_none(), "{raw} 应视为无草稿");
+            assert!(out.draft_error_key.is_none(), "{raw} 不应带 error key");
+        }
+    }
+
+    #[test]
+    fn plan_chat_rejects_task_id_outside_allowed_even_if_well_formed() {
+        // 已通过 UUID 合法性但不在候选集：必须走草稿非法（不是 Err）。
+        let ids = allowed();
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &[],
+        };
+        let outsider = adhd_domain::ids::TaskId::new();
+        let draft = serde_json::json!({
+            "items": [{"task_id": outsider.to_string(), "bucket": "tiny", "planned_min": 2}]
+        });
+        let out = validate_plan_chat(&chat_raw("可以这样排。", draft), &ctx).unwrap();
+        assert!(out.draft.is_none());
+        assert_eq!(out.draft_error_key.as_deref(), Some(PLAN_DRAFT_INVALID_KEY));
+        assert_eq!(out.reply, "可以这样排。");
+    }
+
+    #[test]
+    fn plan_chat_redacted_fragment_echo_is_hard_rejected() {
+        // 回显检查按「被遮蔽的完整片段」精确匹配。模型拿到的本来就是
+        // `[号码]`，正常不会看到原文；这里锁住的是「万一吐回原文就整条作废」。
+        // 注意：空格/换行拆分的变体（"138 1234 5678"）不会被此检查命中，
+        // 属于防御纵深缺口（有志于后续加固），不影响当前发送前遮蔽的主防线。
+        let ids = allowed();
+        let redacted = vec!["13812345678".to_string()];
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &redacted,
+        };
+        assert_eq!(
+            validate_plan_chat(&chat_raw("打给 13812345678", serde_json::Value::Null), &ctx)
+                .unwrap_err(),
+            ValidationError::PiiEcho,
+        );
+        // 空片段不得把任何回复判为回显。
+        let empty = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &["".to_string()],
+        };
+        assert!(validate_plan_chat(&chat_raw("随便说点什么。", serde_json::Value::Null), &empty)
+            .is_ok());
+    }
+
+    #[test]
+    fn plan_chat_marks_illegal_drafts_without_dropping_reply() {
+        let ids = allowed();
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &[],
+        };
+        let outsider = adhd_domain::ids::TaskId::new();
+        let cases: Vec<(&str, serde_json::Value)> = vec![
+            (
+                "引用候选外 taskId",
+                serde_json::json!({"items": [{"task_id": outsider.to_string(), "bucket": "must", "planned_min": 10}]}),
+            ),
+            (
+                "bucket=later",
+                serde_json::json!({"items": [{"task_id": ids[0].to_string(), "bucket": "later", "planned_min": 10}]}),
+            ),
+            (
+                "planned_min=7 不在档位",
+                serde_json::json!({"items": [{"task_id": ids[0].to_string(), "bucket": "must", "planned_min": 7}]}),
+            ),
+            (
+                "重复 taskId",
+                serde_json::json!({"items": [
+                    {"task_id": ids[0].to_string(), "bucket": "must", "planned_min": 10},
+                    {"task_id": ids[0].to_string(), "bucket": "want", "planned_min": 5}
+                ]}),
+            ),
+            (
+                "空 items",
+                serde_json::json!({"items": []}),
+            ),
+            (
+                "31 条草稿",
+                serde_json::json!({"items": (0..31).map(|i| {
+                    let id = if i % 2 == 0 { ids[0] } else { ids[1] };
+                    serde_json::json!({"task_id": id.to_string(), "bucket": "tiny", "planned_min": 2})
+                }).collect::<Vec<_>>()}),
+            ),
+            (
+                "note 超 200 字",
+                serde_json::json!({
+                    "items": [{"task_id": ids[0].to_string(), "bucket": "must", "planned_min": 10}],
+                    "note": "备".repeat(201)
+                }),
+            ),
+        ];
+        for (name, draft) in cases {
+            let out = validate_plan_chat(&chat_raw("这里是一句可用的回复。", draft), &ctx).unwrap();
+            assert!(out.draft.is_none(), "{name} 必须被拒绝");
+            assert_eq!(
+                out.draft_error_key.as_deref(),
+                Some(PLAN_DRAFT_INVALID_KEY),
+                "{name} 必须带 draftErrorKey"
+            );
+            assert_eq!(out.reply, "这里是一句可用的回复。", "{name} 不得丢弃回复");
+        }
+    }
+
+    #[test]
+    fn plan_chat_accepts_camel_case_task_id_and_planned_min() {
+        // 模型偶尔会输出 camelCase；宽容解析但校验口径不变。
+        let ids = allowed();
+        let ctx = PlanChatValidationCtx {
+            allowed_task_ids: &ids,
+            redacted: &[],
+        };
+        let draft = serde_json::json!({
+            "items": [{"taskId": ids[0].to_string(), "bucket": "want", "plannedMin": 45}]
+        });
+        let out = validate_plan_chat(&chat_raw("按这个来。", draft), &ctx).unwrap();
+        assert_eq!(out.draft.unwrap().items[0].planned_min, 45);
     }
 }

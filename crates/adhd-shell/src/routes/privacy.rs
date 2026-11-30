@@ -84,7 +84,7 @@ pub async fn delete_all(ctx: &AppContext, confirm: DeleteConfirm) -> Result<(), 
     ctx.settings.replace(defaults);
 
     // 内存里的当日用量也必须归零：`ai_usage` 已删，额度不能还停在旧数字上。
-    if let Some(ai) = ctx.ai.as_ref() {
+    if let Some(ai) = ctx.ai_now() {
         ai.reset_usage();
     }
 
