@@ -78,7 +78,7 @@ export function DayReviewCard({ review }: { review: DayReview }) {
 
       <div className="flex items-center gap-2 px-5 pb-5 pt-4">
         <Button variant="primary" disabled={busy} onClick={() => void ask()}>
-          {utterance ? "再说一句" : "说点有用的"}
+          {busy ? "正在想…" : utterance ? "再说一句" : "说点有用的"}
         </Button>
         {utterance ? <AiBadge mode={utterance.mode} /> : null}
       </div>

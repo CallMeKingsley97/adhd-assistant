@@ -84,7 +84,18 @@ pub async fn compassion_get(
     // 语气以用户设置为准（前端传的不一定最新）
     ctx_in.tone = ctx.settings.map(|s| s.tone);
 
-    let utterance = compassion::compose(&ctx_in, 0);
+    // 「再说一句」轮换：按今天已生成的自我关怀条数选择模板变体，
+    // 否则同一上下文每次都返回完全相同的文案，看起来像点击没反应。
+    let today = ctx.today();
+    let crypto_for_variant = ctx.crypto.clone();
+    let variant = ctx
+        .db
+        .read(move |conn| evidence::list_day(conn, &crypto_for_variant, today))?
+        .iter()
+        .filter(|e| e.kind == EvidenceKind::SelfCareAction)
+        .count();
+
+    let utterance = compassion::compose(&ctx_in, variant);
     compassion::validate_utterance(&utterance)
         .map_err(|msg| AppError::new(adhd_domain::error::ErrorCode::E008).with_detail(msg))?;
 
@@ -235,5 +246,26 @@ mod tests {
             })
             .unwrap();
         assert_eq!(count, 1, "自我关怀必须记为正向证据");
+    }
+
+    #[tokio::test]
+    async fn repeated_compassion_calls_rotate_variant() {
+        let f = fixture();
+        grant(&f.ctx);
+        let make = || CompassionCtx {
+            evidence: None,
+            task_title: Some("写周报".into()),
+            tone: ToneStyle::Gentle,
+        };
+
+        let mut texts = Vec::new();
+        for _ in 0..7 {
+            texts.push(compassion_get(&f.ctx, make()).await.unwrap().text);
+        }
+
+        assert_ne!(texts[0], texts[1], "「再说一句」必须换一句");
+        assert_ne!(texts[1], texts[2]);
+        // 变体 3 种 × 第三人称开关 2 种，周期为 6：第 7 次回到第 1 次。
+        assert_eq!(texts[0], texts[6], "6 次后循环回第一句");
     }
 }
