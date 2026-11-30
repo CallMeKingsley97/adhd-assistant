@@ -5,7 +5,6 @@ import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import { Dialog, DialogContent } from "../../components/ui/dialog";
 import { EmptyState } from "../../components/ui/empty-state";
-import { Select } from "../../components/ui/input";
 import { cn } from "../../components/ui/cn";
 import {
   BUCKET_META,
@@ -327,7 +326,7 @@ export function PlanView({ onStarted }: PlanViewProps) {
                     </div>
 
                     {item ? (
-                      <div className="mt-3 grid gap-3 border-t border-action/15 pt-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                      <div className="mt-3 grid gap-3 border-t border-action/15 pt-3">
                         <fieldset className="min-w-0">
                           <legend className="mb-1.5 t-micro text-ink-2">这件事对今天来说</legend>
                           <div className="flex flex-wrap gap-1.5">
@@ -351,29 +350,29 @@ export function PlanView({ onStarted }: PlanViewProps) {
                             ))}
                           </div>
                         </fieldset>
-                        <div className="w-full sm:w-40">
-                          <label
-                            htmlFor={`planned-min-${task.id}`}
-                            className="mb-1.5 block t-micro text-ink-2"
-                          >
-                            预留时间
-                          </label>
-                          <Select
-                            id={`planned-min-${task.id}`}
-                            className="h-10 w-full border-line-strong bg-surface px-2.5 t-caption"
-                            value={String(item.plannedMin)}
-                            disabled={busy}
-                            onChange={(event) =>
-                              updatePicked(task.id, { plannedMin: Number(event.target.value) })
-                            }
-                          >
+                        <fieldset className="min-w-0">
+                          <legend className="mb-1.5 t-micro text-ink-2">预留时间</legend>
+                          <div className="flex flex-wrap gap-1.5">
                             {EST_MIN_TIERS.map((tier) => (
-                              <option key={tier} value={tier}>
+                              <button
+                                key={tier}
+                                type="button"
+                                aria-pressed={item.plannedMin === tier}
+                                aria-label={`「${task.title}」预留 ${tier} 分钟`}
+                                disabled={busy}
+                                onClick={() => updatePicked(task.id, { plannedMin: tier })}
+                                className={cn(
+                                  "num min-h-9 rounded-control border px-3 t-caption transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
+                                  item.plannedMin === tier
+                                    ? "border-action bg-action text-[var(--action-fg)]"
+                                    : "border-line bg-surface text-ink-2 hover:bg-bg-rail",
+                                )}
+                              >
                                 {tier} 分钟
-                              </option>
+                              </button>
                             ))}
-                          </Select>
-                        </div>
+                          </div>
+                        </fieldset>
                       </div>
                     ) : null}
                   </li>

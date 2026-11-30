@@ -16,7 +16,7 @@ import {
 } from "../../lib/time";
 import { DayReviewCard } from "./day-review";
 
-/** 账本：最近 7 天，每天最多三行记录；不显示比率/连续天数。 */
+/** 账本：最近 7 天，按时间倒序（今天在最上面），每天最多三行记录；不显示比率/连续天数。 */
 export function LedgerView() {
   const [events, setEvents] = useState<EvidenceEvent[]>([]);
   const [review, setReview] = useState<DayReview | null>(null);
@@ -54,7 +54,8 @@ export function LedgerView() {
   }
 
   const today = localDateString();
-  const days = Array.from({ length: 7 }, (_, index) => dateOffsetString(-(6 - index)));
+  // 倒序：今天 → 6 天前；每天的记录本身也由后端按 occurred_at DESC 返回。
+  const days = Array.from({ length: 7 }, (_, index) => dateOffsetString(-index));
 
   return (
     <div className="workspace-page mx-auto flex w-full max-w-[58rem] flex-col gap-4">

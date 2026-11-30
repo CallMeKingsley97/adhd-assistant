@@ -1,0 +1,169 @@
+{
+  "version": "1.3",
+  "task_id": "TASK-ADHD-USER-LLM-20261130",
+  "task_slug": "user-llm-planning",
+  "run_mode": "auto",
+  "runtime_mode": "ide",
+  "size_class": "large",
+  "current_stage": "TASK-02",
+  "last_event": "TASK-02_completed",
+  "next_target": "developer",
+  "last_error": null,
+  "workspace_root": "/Users/kingsley/Documents/code/rust/adhd-assistant",
+  "artifacts_dir": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning",
+  "created_at": "2026-11-30T16:19:40+08:00",
+  "updated_at": "2026-11-30T17:39:15+08:00",
+  "project_config": {
+    "name": "adhd-assistant",
+    "default_branch": "main",
+    "coding_standards": "Rust + TypeScript/React (Tauri 2)；遵循 .claude/rules 与项目既有规范"
+  },
+  "stages": {
+    "SOLO": {
+      "status": "skipped",
+      "executor": "solo-developer",
+      "description": "size_class=large，SOLO 不适用",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "TASK-01": {
+      "status": "completed",
+      "executor": "main",
+      "description": "需求分析 + superpowers:brainstorming 澄清",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning/01-requirement/requirement-report.md",
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-11-30T16:35:21+08:00",
+      "completed_at": "2026-11-30T16:35:21+08:00",
+      "self_check": {
+        "brainstorming": "executed (local brainstorming skill, devflow override)",
+        "qa_rounds": 10,
+        "user_confirmed": true,
+        "included_excluded_defined": true,
+        "success_criteria_defined": true
+      }
+    },
+    "TASK-02": {
+      "status": "completed",
+      "executor": "architect",
+      "description": "技术方案设计 + 执行计划文档",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning/02-design/tech-design.md",
+      "artifact_http": null,
+      "execution_plan_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning/02-design/execution-plan.md",
+      "review_result": "pending_manual_gate",
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-11-30T16:35:33+08:00",
+      "completed_at": "2026-11-30T17:39:15+08:00",
+      "self_check": {
+        "pt_count": 6,
+        "whitelist_paths": 45,
+        "whitelist_exclusive": true,
+        "api_docs_pt": "PT-06",
+        "new_commands": 6,
+        "command_total": 42
+      }
+    },
+    "TASK-03": {
+      "status": "pending",
+      "executor": "developer",
+      "description": "代码实现（并行 spawn sub-developer）",
+      "artifact_path": null,
+      "artifact_http": null,
+      "parallel_tasks_summary": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "CODE-REVIEW": {
+      "status": "pending",
+      "executor": "code-reviewer",
+      "description": "代码审查（规范、安全、性能、SQL 等）",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "TASK-04": {
+      "status": "pending",
+      "executor": "test-engineer",
+      "description": "根据项目现有体系补充并执行必要测试",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "TASK-05": {
+      "status": "pending",
+      "executor": "knowledge-engineer",
+      "description": "知识沉淀",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "PHASE-0": {
+      "status": "completed",
+      "executor": "main",
+      "description": "初始化 + 大小判定",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/user-llm-planning/01-requirement/phase0-scan.md",
+      "started_at": "2026-11-30T16:19:40+08:00",
+      "completed_at": "2026-11-30T16:19:40+08:00",
+      "self_check": {
+        "codebase": "Tauri 2 + Rust workspace，已有 OpenAI 兼容 LLM 基础设施（环境变量注入）",
+        "size_reason": "跨 domain/store/intelligence/shell/Tauri/前端五层，新增设置与对话两条链路，涉及密钥安全与计划落库"
+      }
+    }
+  },
+  "decisions": [
+    {
+      "kind": "phase0_size_decision",
+      "stage": "PHASE-0",
+      "size_class": "large",
+      "reason": "跨后端多 crate + Tauri 命令 + 前端设置/计划两页；新增密钥存储、云端同意、结构化输出校验与计划落库",
+      "at": "2026-11-30T16:19:40+08:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-02",
+      "role": "architect",
+      "agent_type": "devflow-architect",
+      "agent_id": "aa4518b9fe25cbf3d",
+      "at": "2026-11-30T16:36:49+08:00"
+    },
+    {
+      "kind": "manual_gate_paused",
+      "stage": "TASK-02",
+      "at": "2026-11-30T17:39:15+08:00",
+      "detail": "TASK-02_completed 为人工门禁；等待用户确认方案后进入 TASK-03"
+    }
+  ],
+  "summary": {
+    "status": "not_started",
+    "report_path": null,
+    "completed_at": null
+  }
+}
