@@ -1,4 +1,4 @@
-//! 业务服务层：42 条命令背后的实现。
+//! 业务服务层：43 条命令背后的实现。
 //!
 //! 命令层（`src-tauri`）只做参数反序列化 + 调用本层 + 错误转换，
 //! 本层不依赖 Tauri，可在无 GUI 环境完整单测。
@@ -19,3 +19,4 @@ pub mod session;
 pub mod settings;
 pub mod system;
 pub mod task;
+pub mod time;

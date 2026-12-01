@@ -193,6 +193,11 @@
   .ring-progress {
     transition: stroke-dashoffset var(--dur-ring) linear;
   }
+
+  /* 进行中块的呼吸：只动透明度，不引起布局或焦点环抖动。 */
+  .time-pulse {
+    animation: time-breathe var(--dur-pulse) ease-in-out infinite;
+  }
 }
 
 @keyframes rise-fade {
@@ -233,4 +238,15 @@
   animation-duration: 0ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0ms !important;
+}
+
+/* 呼吸块：透明度在 .55 与 1 之间缓慢起落。语义文案始终可见，动画只是点缀。 */
+@keyframes time-breathe {
+  from,
+  to {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }

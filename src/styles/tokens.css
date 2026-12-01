@@ -96,6 +96,8 @@
   --dur-view: 180ms;
   --dur-remedy: 200ms;
   --dur-ring: 1000ms;
+  /* 进行中块的呼吸节奏：比计时环慢，像纸张上的一次轻微起落。 */
+  --dur-pulse: 2400ms;
   --ease-paper: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   /* ---- 字号缩放（由设置写入 html 内联变量） ---- */
@@ -151,6 +153,7 @@
     --dur-view: 0ms;
     --dur-remedy: 0ms;
     --dur-ring: 0ms;
+    --dur-pulse: 0ms;
   }
 }
 
@@ -160,6 +163,7 @@
   --dur-view: 0ms;
   --dur-remedy: 0ms;
   --dur-ring: 0ms;
+  --dur-pulse: 0ms;
 }
 
 /*
@@ -174,4 +178,6 @@
   --dur-result: 160ms;
   --dur-view: 180ms;
   --dur-remedy: 200ms;
+  /* 呼吸块属于「能看见时间在走」的语义提示，完整动效档恢复它。 */
+  --dur-pulse: 2400ms;
 }

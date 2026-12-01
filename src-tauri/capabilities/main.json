@@ -45,6 +45,8 @@
     "allow-review-day",
     "allow-compassion-get",
 
+    "allow-time-overview",
+
     "allow-settings-get",
     "allow-settings-set",
     "allow-consent-set",

@@ -286,6 +286,51 @@ const SCENARIOS: Scenario[] = [
     render: () => <MainShell initialTab="plan" />,
   },
   {
+    id: "time-today",
+    group: "主窗口",
+    label: "时间 · 今天",
+    preset: "default",
+    width: 900,
+    height: 700,
+    render: () => <MainShell initialTab="time" />,
+  },
+  {
+    id: "time-today-active",
+    group: "主窗口",
+    label: "时间 · 今天进行中",
+    preset: "time-active",
+    width: 900,
+    height: 700,
+    render: () => <MainShell initialTab="time" />,
+  },
+  {
+    id: "time-7d",
+    group: "主窗口",
+    label: "时间 · 近 7 天",
+    preset: "default",
+    width: 900,
+    height: 700,
+    render: () => <MainShell initialTab="time" initialTimeRange="7d" />,
+  },
+  {
+    id: "time-30d",
+    group: "主窗口",
+    label: "时间 · 近 30 天",
+    preset: "default",
+    width: 900,
+    height: 700,
+    render: () => <MainShell initialTab="time" initialTimeRange="30d" />,
+  },
+  {
+    id: "time-empty",
+    group: "主窗口",
+    label: "时间 · 空状态",
+    preset: "empty",
+    width: 900,
+    height: 700,
+    render: () => <MainShell initialTab="time" initialTimeRange="today" />,
+  },
+  {
     id: "settings-general",
     group: "设置与同意",
     label: "设置 · 通用",
@@ -357,6 +402,7 @@ export function PreviewPage() {
   const [scenarioId, setScenarioId] = useState(INITIAL.id);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [contrast, setContrast] = useState(false);
+  const [colorVision, setColorVision] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const [nonce, setNonce] = useState(0);
 
@@ -364,6 +410,7 @@ export function PreviewPage() {
   const appearance: AppearanceOverride = {
     theme,
     highContrast: contrast,
+    colorVisionFriendly: colorVision,
     // 预览页只提供一个开关，映射成应用内的显式选择（而非跟随系统），
     // 否则系统本身开着「减少动效」时这个按钮看起来会失效。
     reduceMotion: reduceMotion ? "reduce" : "full",
@@ -408,6 +455,14 @@ export function PreviewPage() {
             onClick={() => setContrast((value) => !value)}
           >
             高对比
+          </Button>
+          <Button
+            variant={colorVision ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={colorVision}
+            onClick={() => setColorVision((value) => !value)}
+          >
+            色弱
           </Button>
           <Button
             variant={reduceMotion ? "secondary" : "ghost"}

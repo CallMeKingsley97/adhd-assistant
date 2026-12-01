@@ -39,6 +39,8 @@ const APP_COMMANDS: &[&str] = &[
     "evidence_list",
     "review_day",
     "compassion_get",
+    // time（主窗：时间页只读总览）
+    "time_overview",
     // settings / privacy
     "settings_get",
     "settings_set",

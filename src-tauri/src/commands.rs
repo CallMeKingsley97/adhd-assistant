@@ -1,4 +1,4 @@
-//! 42 条 Tauri 命令：薄封装，业务逻辑全在 `adhd_shell::routes`。
+//! 43 条 Tauri 命令：薄封装，业务逻辑全在 `adhd_shell::routes`。
 //!
 //! 约定（api-docs.md）：
 //! - 全部 `async`，统一 `Result<T, AppError>`；
@@ -16,6 +16,7 @@ use adhd_domain::plan::{DayPlan, EnergyLevel, PlanItemInput, PlanSuggestion};
 use adhd_domain::session::Session;
 use adhd_domain::settings::{AppSettings, ConsentId, ConsentState, SettingsPatch};
 use adhd_domain::task::{Granularity, Step, Task, TaskFilter, TaskPatch};
+use adhd_domain::time::TimeOverview;
 use adhd_domain::Date;
 use adhd_shell::platform::WindowLabel;
 use adhd_shell::routes;
@@ -282,6 +283,17 @@ pub async fn compassion_get(
     routes::review::compassion_get(&state.ctx, ctx).await
 }
 
+// ── time ───────────────────────────────────────────────────────────────────
+
+/// 时间页总览（本地日历日闭区间；纯读，无副作用）。
+#[tauri::command]
+pub async fn time_overview(
+    state: State<'_, TauriState>,
+    range: DateRange,
+) -> Result<TimeOverview, AppError> {
+    routes::time::overview(&state.ctx, range).await
+}
+
 // ── settings ───────────────────────────────────────────────────────────────
 
 /// 读取全量设置（含四类同意状态）。
@@ -426,7 +438,7 @@ pub async fn telemetry_event(
 
 /// 全部命令名（清单供测试核对数量、命名与命名空间覆盖）。
 #[cfg(test)]
-pub const COMMAND_NAMES: [&str; 42] = [
+pub const COMMAND_NAMES: [&str; 43] = [
     "capture_submit",
     "capture_draft_get",
     "capture_draft_save",
@@ -454,6 +466,7 @@ pub const COMMAND_NAMES: [&str; 42] = [
     "evidence_list",
     "review_day",
     "compassion_get",
+    "time_overview",
     "settings_get",
     "settings_set",
     "consent_set",
@@ -477,9 +490,9 @@ mod tests {
 
     #[test]
     fn command_count_matches_contract() {
-        // 技术方案 §3.3.9 与 api-docs 冻结 42 条；`task_get` 已随任务返回步骤，
-        // 不需要额外的步骤查询命令。
-        assert_eq!(COMMAND_NAMES.len(), 42);
+        // 技术方案 §3.3.9 与 api-docs 冻结 43 条；`task_get` 已随任务返回步骤，
+        // 不需要额外的步骤查询命令；`time_overview` 为时间页新增的只读命令。
+        assert_eq!(COMMAND_NAMES.len(), 43);
         let mut sorted = COMMAND_NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -499,7 +512,7 @@ mod tests {
     #[test]
     fn namespaces_match_design() {
         // (前缀, 该命名空间下应有的一条命令)。`system` 组的命令不带统一前缀。
-        let expected: [(&str, &str); 11] = [
+        let expected: [(&str, &str); 12] = [
             ("capture_", "capture_submit"),
             ("task_", "task_list"),
             ("breakdown_", "breakdown_begin"),
@@ -507,6 +520,7 @@ mod tests {
             ("blocker_", "blocker_options"),
             ("plan_", "plan_get"),
             ("review_", "review_day"),
+            ("time_", "time_overview"),
             ("settings_", "settings_get"),
             ("llm_", "llm_profile_save"),
             ("privacy_", "privacy_export"),

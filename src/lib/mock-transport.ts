@@ -1,5 +1,5 @@
 /**
- * 浏览器内存后端：实现 42 条命令与 11 类事件，供 `pnpm dev` 与
+ * 浏览器内存后端：实现 43 条命令与 11 类事件，供 `pnpm dev` 与
  * `preview.html` 在无 Rust 后端时完整走查交互。
  *
  * 它不是产品事实源：数据只存在内存，刷新即回到种子状态。
@@ -59,11 +59,15 @@ import type {
   StepKind,
   Task,
   TaskStatus,
+  TimeDay,
+  TimeOverview,
+  TimeSession,
+  TimeTaskTotal,
   WindowLabel,
 } from "./ipc";
 import { EVENTS } from "./events";
 import type { Transport, UnlistenFn } from "./transport";
-import { localDateString, parseTs } from "./time";
+import { dateOffsetString, localDateString, parseLocalDate, parseTs } from "./time";
 
 type Args = Record<string, unknown>;
 
@@ -154,6 +158,7 @@ type Preset =
   | "timer-running"
   | "timer-paused"
   | "timer-overtime"
+  | "time-active"
   | "plan-candidates"
   | "plan-ready";
 
@@ -553,6 +558,65 @@ function seedCore(): void {
   pushEvidence("session_completed", null, 5, "约上了牙医", 6, 9, 40);
 }
 
+/**
+ * 铺最近一周的 finished 历史会话，供时间页 mock 走查。
+ *
+ * - 不写 evidence：账本页与 `review_day` 的语义保持原样；
+ * - 今天固定两段（0 点与 6 点），避开计时预置里贴近「现在」的活动块；
+ * - `empty` 预置不铺（`resetState` 在调用前就提前返回）。
+ */
+function seedHistorySessions(): void {
+  const tasks = Array.from(state.tasks.values());
+  if (tasks.length === 0) return;
+  const durations = [600, 1500, 780, 300, 1200, 900];
+  let index = 0;
+
+  const addSession = (task: Task, startedAt: IsoTimestamp, actualSec: number): void => {
+    // 暂停余量 0..300s：墙钟跨度略大于实际专注，验证绘制区间按 actualSec 反推。
+    const marginSec = (index * 37) % 301;
+    const endedAt = new Date(parseTs(startedAt) + actualSec * 1000 + marginSec * 1000).toISOString();
+    const session: Session = {
+      id: uuid(),
+      taskId: task.id,
+      stepId: null,
+      plannedSec: Math.min(21600, Math.max(600, actualSec + 300)),
+      startedAt,
+      endedAt,
+      actualSec,
+      state: "finished",
+      endedReason: "completed",
+      continueOf: null,
+      createdAt: startedAt,
+      updatedAt: endedAt,
+    };
+    state.sessions.set(session.id, session);
+    state.sessionMeta.set(session.id, { pausedAccumMs: 0, pausedAt: null });
+    index += 1;
+  };
+
+  // 过去 6 天：每天 1–3 段（2/3/1 循环），时段固定 9/14/20 点。
+  const hours = [9, 14, 20];
+  for (let daysAgo = 1; daysAgo <= 6; daysAgo += 1) {
+    const count = (daysAgo % 3) + 1;
+    for (let slot = 0; slot < count; slot += 1) {
+      const task = tasks[index % tasks.length];
+      if (!task) continue;
+      addSession(task, tsAtDaysAgo(daysAgo, hours[slot] ?? 9, 0), durations[index % durations.length] ?? 600);
+    }
+  }
+
+  // 今天：固定两段（25 / 35 分钟），与活动会话错开小时。
+  const todaySlots = [
+    { hour: 0, actualSec: 1500 },
+    { hour: 6, actualSec: 2100 },
+  ];
+  for (const slot of todaySlots) {
+    const task = tasks[index % tasks.length];
+    if (!task) continue;
+    addSession(task, tsAtDaysAgo(0, slot.hour, 0), slot.actualSec);
+  }
+}
+
 function seedPlan(mode: "empty" | "items" = "empty"): void {
   const date = localDateString();
   const energy: EnergyLevel = "e3";
@@ -632,7 +696,7 @@ function seedSession(preset: Preset): void {
   const task = state.tasks.get(state.primaryTaskId);
   if (!task) return;
   const startOffset =
-    preset === "timer-running"
+    preset === "timer-running" || preset === "time-active"
       ? -138
       : preset === "timer-paused"
         ? -300
@@ -644,7 +708,7 @@ function seedSession(preset: Preset): void {
       ? "paused"
       : preset === "timer-overtime"
         ? "overtime"
-        : preset === "timer-running"
+        : preset === "timer-running" || preset === "time-active"
           ? "running"
           : "starting";
   const plannedSec = 600;
@@ -679,10 +743,11 @@ function resetState(preset: Preset = "default"): void {
   seedConsents();
   if (preset === "empty") return;
   seedCore();
+  seedHistorySessions();
   if (preset === "ledger-empty") state.evidence = [];
   if (preset === "plan-candidates") seedPlan("empty");
   if (preset === "plan-ready") seedPlan("items");
-  if (preset.startsWith("timer-")) seedSession(preset);
+  if (preset.startsWith("timer-") || preset === "time-active") seedSession(preset);
 }
 
 // ---------------------------------------------------------------------------
@@ -706,6 +771,38 @@ function tickOf(session: Session, elapsed: number): {
     overtimeSec: Math.max(0, elapsed - session.plannedSec),
     state: session.state,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 时间页口径（与 adhd-shell routes/time.rs §3.3.3 一致）
+// ---------------------------------------------------------------------------
+
+function shiftDateString(day: DateString, days: number): DateString {
+  return dateOffsetString(days, parseLocalDate(day));
+}
+
+function localMidnightMs(day: DateString): number {
+  return parseLocalDate(day).getTime();
+}
+
+/** 把绘制区间裁剪到当日 00:00..24:00；与后端 `clip_to_day` 同口径。 */
+function clipToDay(
+  day: DateString,
+  startMs: number,
+  endMs: number,
+): { startMs: number; endMs: number; clippedStart: boolean } {
+  const dayStart = localMidnightMs(day);
+  const dayEnd = localMidnightMs(shiftDateString(day, 1));
+  // 极端：暂停跨夜，块高 0 但仍计入当日总时长。
+  if (endMs < dayStart) return { startMs: dayStart, endMs: dayStart, clippedStart: true };
+  const endClamped = Math.min(endMs, dayEnd);
+  const startClamped = Math.min(Math.max(startMs, dayStart), endClamped);
+  return { startMs: startClamped, endMs: endClamped, clippedStart: startMs < dayStart };
+}
+
+/** 与后端 Rust 字符串排序一致的比较（码点序，不用 locale 排序）。 */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function tickerStep(): void {
@@ -1376,6 +1473,16 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
       );
     }
 
+    // 与真实后端一致：会话结束后补发一条 hasSession=false 心跳。
+    // 时间页靠「上一条 true → 这一条 false」判定会话结束并重拉总览；
+    // 少了它，mock 走查里结束会话后时间页停在旧数据上。
+    emit(EVENTS.sessionTick, {
+      hasSession: false,
+      sessionId: null,
+      remainingSec: 0,
+      overtimeSec: 0,
+      state: "finished",
+    });
     emitBar();
     return clone(session);
   },
@@ -1577,6 +1684,113 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
       mode: state.settings.cloudLlmEnabled && consentGranted("cloud_llm") ? "ai" : "rule",
     };
     return utterance;
+  },
+
+  async time_overview(raw) {
+    const range = (raw.range ?? {}) as DateRange;
+    const from = String(range.from ?? "");
+    const to = String(range.to ?? "");
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if (!datePattern.test(from) || !datePattern.test(to)) return fail("E001", "range 参数无效");
+    if (from > to) return fail("E001", "range.from 不能晚于 range.to");
+    // 与后端 validate_range 同口径：本地日历日跨度，最多 366 天。
+    const spanDays = Math.round(
+      (parseLocalDate(to).getTime() - parseLocalDate(from).getTime()) / 86_400_000,
+    );
+    if (spanDays > 366) return fail("E001", "时间范围不能超过一年");
+
+    const today = localDateString();
+    const daySessions = new Map<DateString, TimeSession[]>();
+    const taskTotals = new Map<string, TimeTaskTotal>();
+
+    for (const session of state.sessions.values()) {
+      // 后端 `list_for_time` 是 JOIN tasks：任务已删除的会话不会返回。
+      const task = state.tasks.get(session.taskId);
+      if (!task) continue;
+
+      let day: DateString;
+      let live: number;
+      let endMs: number;
+      if (session.state === "finished") {
+        if (!session.endedAt) continue; // 防御：finished 必有 ended_at
+        if (session.actualSec === 0) continue; // starting 缓冲内结束：无专注
+        endMs = parseTs(session.endedAt);
+        live = session.actualSec;
+        // 跨零点会话整体归属结束日（与 evidence.occurred_at 同口径）。
+        day = localDateString(new Date(endMs));
+      } else {
+        const meta = state.sessionMeta.get(session.id) ?? { pausedAccumMs: 0, pausedAt: null };
+        live = elapsedSec(session, meta);
+        // 暂停时块冻结在 startedAt + live，不随时间漂移。
+        endMs = session.state === "paused" ? parseTs(session.startedAt) + live * 1000 : Date.now();
+        day = today;
+      }
+      if (day < from || day > to) continue;
+
+      const startMs = endMs - live * 1000;
+      const clipped = clipToDay(day, startMs, endMs);
+      const entry: TimeSession = {
+        id: session.id,
+        taskId: session.taskId,
+        taskTitle: task.title, // 任务「当前」标题（改名后历史会话显示新名）
+        plannedSec: session.plannedSec,
+        startedAt: session.startedAt,
+        ...(session.endedAt ? { endedAt: session.endedAt } : {}),
+        actualSec: live,
+        state: session.state,
+        displayStartAt: new Date(clipped.startMs).toISOString(),
+        displayEndAt: new Date(clipped.endMs).toISOString(),
+        clippedStart: clipped.clippedStart,
+      };
+      const list = daySessions.get(day);
+      if (list) list.push(entry);
+      else daySessions.set(day, [entry]);
+
+      const total = taskTotals.get(session.taskId);
+      if (total) {
+        total.actualSec += live;
+        total.sessionCount += 1;
+      } else {
+        taskTotals.set(session.taskId, {
+          taskId: session.taskId,
+          taskTitle: task.title,
+          actualSec: live,
+          sessionCount: 1,
+        });
+      }
+    }
+
+    // days 从 range.to 倒序生成到 range.from（含空日），sessions 按 (displayStartAt, id) 升序。
+    const days: TimeDay[] = [];
+    let totalActualSec = 0;
+    for (let offset = 0; offset <= spanDays; offset += 1) {
+      const cursor = shiftDateString(to, -offset);
+      const sessions = (daySessions.get(cursor) ?? []).sort(
+        (a, b) => parseTs(a.displayStartAt) - parseTs(b.displayStartAt) || compareText(a.id, b.id),
+      );
+      const dayTotal = sessions.reduce((sum, item) => sum + item.actualSec, 0);
+      days.push({ date: cursor, totalActualSec: dayTotal, sessions });
+      totalActualSec += dayTotal;
+    }
+
+    const sortedTotals = Array.from(taskTotals.values()).sort(
+      (a, b) =>
+        b.actualSec - a.actualSec ||
+        compareText(a.taskTitle, b.taskTitle) ||
+        compareText(a.taskId, b.taskId),
+    );
+
+    // 进行中会话且今天落在 range 内才给 activeSessionId（后端同口径）。
+    const activeSessionId =
+      state.activeId && today >= from && today <= to ? state.activeId : null;
+
+    return {
+      range: { from, to },
+      days,
+      totalActualSec,
+      taskTotals: sortedTotals,
+      activeSessionId,
+    } satisfies TimeOverview;
   },
 
   async settings_get() {

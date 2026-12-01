@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-time-overview"
+description = "Enables the time_overview command without any pre-configured scope."
+commands.allow = ["time_overview"]
+
+[[permission]]
+identifier = "deny-time-overview"
+description = "Denies the time_overview command without any pre-configured scope."
+commands.deny = ["time_overview"]

@@ -17,14 +17,17 @@ import { BreakdownPanel } from "../breakdown/breakdown-panel";
 import { LedgerView } from "../ledger/ledger-view";
 import { NextStepView } from "../next-step/next-step-view";
 import { PlanView } from "../plan/plan-view";
+import { TimeView } from "../time/time-view";
 import { TimerView } from "../timer/timer-view";
 
-type Tab = "today" | "ledger" | "plan";
+type Tab = "today" | "ledger" | "plan" | "time";
 type Overlay = "breakdown" | "blocker";
 
 export interface MainShellProps {
   initialTab?: Tab;
   initialOverlay?: Overlay | null;
+  /** 预览页用：直接落到某个时间范围。 */
+  initialTimeRange?: "today" | "7d" | "30d";
   /** 预览页用：把弹层渲染成页内卡片，避免遮住场景切换。 */
   embeddedOverlays?: boolean;
 }
@@ -33,10 +36,16 @@ const TABS: Array<{ value: Tab; label: string; icon: typeof Sparkles }> = [
   { value: "today", label: "今天", icon: Sparkles },
   { value: "ledger", label: "记录", icon: BookOpen },
   { value: "plan", label: "计划", icon: CalendarDays },
+  { value: "time", label: "时间", icon: Clock3 },
 ];
 
-/** 主窗口：三个页签共用一个主操作；其余入口保持次要。 */
-export function MainShell({ initialTab = "today", initialOverlay = null, embeddedOverlays = false }: MainShellProps) {
+/** 主窗口：四个页签共用一条侧栏；其余入口保持次要。 */
+export function MainShell({
+  initialTab = "today",
+  initialOverlay = null,
+  initialTimeRange = "today",
+  embeddedOverlays = false,
+}: MainShellProps) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [breakdownTask, setBreakdownTask] = useState<Task | null>(null);
   const [blockerTask, setBlockerTask] = useState<Task | null>(null);
@@ -257,8 +266,13 @@ export function MainShell({ initialTab = "today", initialOverlay = null, embedde
           </div>
         ) : tab === "ledger" ? (
           <LedgerView />
-        ) : (
+        ) : tab === "plan" ? (
           <PlanView onStarted={() => selectTab("today")} />
+        ) : (
+          <TimeView
+            initialRange={initialTimeRange}
+            onStartFocus={() => selectTab("today")}
+          />
         )}
 
         {embeddedOverlays ? (

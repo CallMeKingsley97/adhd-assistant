@@ -39,6 +39,7 @@ macro_rules! handlers {
             commands::evidence_list,
             commands::review_day,
             commands::compassion_get,
+            commands::time_overview,
             commands::settings_get,
             commands::settings_set,
             commands::consent_set,

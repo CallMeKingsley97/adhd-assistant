@@ -1,5 +1,5 @@
 /**
- * IPC 契约的 TypeScript 镜像（42 条命令，11 个命名空间）。
+ * IPC 契约的 TypeScript 镜像（43 条命令，12 个命名空间）。
  *
  * 唯一事实来源：artifacts/adhd-assistant/02-design/tech-design.md §3.3.4 与
  * crates/adhd-domain 的 serde 形态（字段 camelCase、枚举 snake_case）。
@@ -323,6 +323,43 @@ export interface DayReview {
   lowEnergy: boolean;
 }
 
+// ── 时间页（技术方案 §3.3.1）─────────────────────────────────────────────
+
+export interface TimeSession {
+  id: SessionId;
+  taskId: TaskId;
+  taskTitle: string;
+  plannedSec: number;
+  startedAt: IsoTimestamp;
+  endedAt?: IsoTimestamp | null;
+  actualSec: number;
+  state: SessionState;
+  displayStartAt: IsoTimestamp;
+  displayEndAt: IsoTimestamp;
+  clippedStart: boolean;
+}
+
+export interface TimeDay {
+  date: DateString;
+  totalActualSec: number;
+  sessions: TimeSession[];
+}
+
+export interface TimeTaskTotal {
+  taskId: TaskId;
+  taskTitle: string;
+  actualSec: number;
+  sessionCount: number;
+}
+
+export interface TimeOverview {
+  range: DateRange;
+  days: TimeDay[];
+  totalActualSec: number;
+  taskTotals: TimeTaskTotal[];
+  activeSessionId?: SessionId | null;
+}
+
 export type CompassionTag =
   | "fact"
   | "common_humanity"
@@ -635,7 +672,7 @@ export interface UpdateAvailablePayload {
   version: string;
 }
 
-/** 42 条 wire 命令名（与 §3.3.9 表逐项一致）。 */
+/** 43 条 wire 命令名（与 §3.3.9 表逐项一致）。 */
 export const IPC_COMMAND_NAMES = [
   "capture_submit",
   "capture_draft_get",
@@ -664,6 +701,7 @@ export const IPC_COMMAND_NAMES = [
   "evidence_list",
   "review_day",
   "compassion_get",
+  "time_overview",
   "settings_get",
   "settings_set",
   "consent_set",
@@ -738,6 +776,9 @@ export const ipc = {
   evidenceList: (range: DateRange) => call<EvidenceEvent[]>("evidence_list", { range }),
   reviewDay: (date: DateString) => call<DayReview>("review_day", { date }),
   compassionGet: (ctx: CompassionCtx) => call<CompassionUtterance>("compassion_get", { ctx }),
+
+  // time.*
+  timeOverview: (range: DateRange) => call<TimeOverview>("time_overview", { range }),
 
   // settings.*
   settingsGet: () => call<SettingsSnapshot>("settings_get"),

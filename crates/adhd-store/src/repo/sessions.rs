@@ -23,6 +23,12 @@ use crate::error::StoreError;
 const COLUMNS: &str = "id, task_id, step_id, planned_sec, started_at, ended_at, actual_sec, \
                        state, ended_reason, continue_of, created_at, updated_at";
 
+/// 一条会话 + 当前任务标题（只读聚合用）。
+pub struct SessionRow {
+    pub session: Session,
+    pub task_title: String,
+}
+
 fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
     Ok(Session {
         id: SessionId::from_str(&row.get::<_, String>(0)?)
@@ -109,6 +115,47 @@ pub fn recent(conn: &Connection, limit: u32) -> Result<Vec<Session>, StoreError>
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_and_then(params![super::limit_value(Some(limit))], row_to_session)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// 时间页窗口查询：finished 按 ended_at 落在 [from,to)；进行中无条件返回（全局至多 1 条）。
+///
+/// 返回至多 2001 条（`MAX_OVERVIEW_SESSIONS + 1`，上限常量定义在 adhd-domain::time）；
+/// 调用方据长度判断是否超出上限，避免静默截断。store 不依赖 domain::time，故此处用字面量。
+///
+/// 索引说明：按 ended_at 过滤没有现成索引，走全表扫描——单用户千级行（<1ms）可接受；
+/// 当 sessions > 1 万行或 p95 > 20ms 时，新增部分索引
+/// `idx_sessions_ended ON sessions(ended_at) WHERE ended_at IS NOT NULL`
+/// （sessions 索引 3 → 4，仍 ≤ 5，满足 sql-standard S2）。
+pub fn list_for_time(
+    conn: &Connection,
+    from: Timestamp,
+    to: Timestamp,
+) -> Result<Vec<SessionRow>, StoreError> {
+    // 显式字段列表（禁 SELECT *）；sessions 字段全部以 s. 限定，避免与 tasks 的 id/title 歧义。
+    let sql = "SELECT s.id, s.task_id, s.step_id, s.planned_sec, s.started_at, s.ended_at, \
+                      s.actual_sec, s.state, s.ended_reason, s.continue_of, s.created_at, s.updated_at, \
+                      t.title \
+               FROM sessions s \
+               JOIN tasks t ON t.id = s.task_id \
+               WHERE s.state <> 'finished' \
+                  OR (s.state = 'finished' AND s.ended_at >= ?1 AND s.ended_at < ?2) \
+               ORDER BY s.started_at ASC, s.id ASC \
+               LIMIT 2001";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_and_then(
+        params![codec::fmt_ts(&from), codec::fmt_ts(&to)],
+        |row| -> Result<SessionRow, StoreError> {
+            Ok(SessionRow {
+                session: row_to_session(row)?,
+                task_title: row.get::<_, String>(12)?,
+            })
+        },
+    )?;
     let mut out = Vec::new();
     for r in rows {
         out.push(r?);
@@ -585,6 +632,204 @@ mod tests {
             .write_tx_ret(move |tx| extend_in_tx(tx, sid, 5, adhd_domain::now()))
             .unwrap();
         assert_eq!(extended.planned_sec, 900);
+    }
+
+    fn ts(raw: &str) -> Timestamp {
+        crate::codec::parse_ts(raw).expect("valid test timestamp")
+    }
+
+    /// 直接写库造一条会话（绕过状态机，测试窗口查询用）。
+    fn insert_raw_session(
+        db: &crate::actor::DbClient,
+        task: TaskId,
+        started_at: Timestamp,
+        ended_at: Option<Timestamp>,
+        state: &'static str,
+    ) -> SessionId {
+        let id = SessionId::new();
+        let created = codec::fmt_ts(&started_at);
+        db.write_tx(move |tx| {
+            tx.execute(
+                "INSERT INTO sessions (
+                    id, task_id, planned_sec, started_at, ended_at, actual_sec, state,
+                    ended_reason, created_at, updated_at
+                 ) VALUES (?1, ?2, 600, ?3, ?4, 300, ?5, ?6, ?7, ?7)",
+                params![
+                    id.to_string(),
+                    task.to_string(),
+                    codec::fmt_ts(&started_at),
+                    ended_at.map(|t| codec::fmt_ts(&t)),
+                    state,
+                    if state == "finished" { Some("completed") } else { None },
+                    created,
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        id
+    }
+
+    #[test]
+    fn list_for_time_returns_finished_within_window_and_skips_outside() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+
+        let inside = insert_raw_session(
+            &db,
+            task,
+            ts("2026-11-20T09:00:00Z"),
+            Some(ts("2026-11-20T09:10:00Z")),
+            "finished",
+        );
+        // ended_at 恰等于 to：右开区间，不返回。
+        let at_to = insert_raw_session(
+            &db,
+            task,
+            ts("2026-11-21T09:00:00Z"),
+            Some(ts("2026-11-22T00:00:00Z")),
+            "finished",
+        );
+        // ended_at 在窗口之前。
+        let before = insert_raw_session(
+            &db,
+            task,
+            ts("2026-11-18T09:00:00Z"),
+            Some(ts("2026-11-18T09:10:00Z")),
+            "finished",
+        );
+        // ended_at 在窗口之后。
+        let after = insert_raw_session(
+            &db,
+            task,
+            ts("2026-11-23T09:00:00Z"),
+            Some(ts("2026-11-23T09:10:00Z")),
+            "finished",
+        );
+
+        let rows = db
+            .read(|c| list_for_time(c, ts("2026-11-20T00:00:00Z"), ts("2026-11-22T00:00:00Z")))
+            .unwrap();
+        let ids: Vec<SessionId> = rows.iter().map(|r| r.session.id).collect();
+        assert_eq!(ids, vec![inside], "只有窗口内 finished 返回（to 为开区间）");
+        assert!(!ids.contains(&at_to));
+        assert!(!ids.contains(&before));
+        assert!(!ids.contains(&after));
+    }
+
+    #[test]
+    fn list_for_time_returns_running_regardless_of_window() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let running = insert_raw_session(
+            &db,
+            task,
+            ts("2020-01-01T08:00:00Z"),
+            None,
+            "running",
+        );
+        let paused = insert_raw_session(
+            &db,
+            task,
+            ts("2019-01-01T08:00:00Z"),
+            None,
+            "paused",
+        );
+
+        let rows = db
+            .read(|c| list_for_time(c, ts("2026-11-20T00:00:00Z"), ts("2026-11-22T00:00:00Z")))
+            .unwrap();
+        let ids: Vec<SessionId> = rows.iter().map(|r| r.session.id).collect();
+        assert!(ids.contains(&running), "进行中会话必须无条件返回");
+        assert!(ids.contains(&paused), "非 finished 的暂停会话也必须返回");
+    }
+
+    #[test]
+    fn list_for_time_fills_task_title() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        insert_raw_session(
+            &db,
+            task,
+            ts("2026-11-20T09:00:00Z"),
+            Some(ts("2026-11-20T09:10:00Z")),
+            "finished",
+        );
+
+        let rows = db
+            .read(|c| list_for_time(c, ts("2026-11-20T00:00:00Z"), ts("2026-11-22T00:00:00Z")))
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].task_title, "写周报", "task_title 必须取自 tasks.title");
+    }
+
+    #[test]
+    fn list_for_time_orders_by_started_at_then_id() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        // 同一窗口内两条会话：第二段开始更晚，结果应按 started_at 升序返回。
+        let early = insert_raw_session(
+            &db,
+            task,
+            ts("2026-11-20T08:00:00Z"),
+            Some(ts("2026-11-20T08:10:00Z")),
+            "finished",
+        );
+        let late = insert_raw_session(
+            &db,
+            task,
+            ts("2026-11-20T11:00:00Z"),
+            Some(ts("2026-11-20T11:10:00Z")),
+            "finished",
+        );
+
+        let rows = db
+            .read(|c| list_for_time(c, ts("2026-11-20T00:00:00Z"), ts("2026-11-22T00:00:00Z")))
+            .unwrap();
+        let ids: Vec<SessionId> = rows.iter().map(|r| r.session.id).collect();
+        assert_eq!(ids, vec![early, late], "按 started_at 升序");
+        // 行内字段必须完整映射（explicit 列序与 row_to_session 对位）。
+        assert_eq!(rows[0].session.planned_sec, 600);
+        assert_eq!(rows[0].session.actual_sec, 300);
+        assert_eq!(rows[0].session.state, SessionState::Finished);
+        assert_eq!(rows[0].session.ended_reason, Some(EndReason::Completed));
+    }
+
+    #[test]
+    fn list_for_time_caps_at_2001_rows() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let created = "2026-11-20T09:00:00.000Z";
+        // 一次写事务内批量插入 2001 条窗口内 finished 会话。
+        db.write_tx(move |tx| {
+            for _ in 0..2001 {
+                tx.execute(
+                    "INSERT INTO sessions (
+                        id, task_id, planned_sec, started_at, ended_at, actual_sec, state,
+                        ended_reason, created_at, updated_at
+                     ) VALUES (?1, ?2, 600, ?3, ?4, 300, 'finished', 'completed', ?5, ?5)",
+                    params![
+                        SessionId::new().to_string(),
+                        task.to_string(),
+                        "2026-11-20T09:00:00.000Z",
+                        "2026-11-20T09:10:00.000Z",
+                        created,
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        let rows = db
+            .read(|c| list_for_time(c, ts("2026-11-20T00:00:00Z"), ts("2026-11-22T00:00:00Z")))
+            .unwrap();
+        assert_eq!(rows.len(), 2001, "LIMIT 2001 应返回上限 + 1，供调用方判断超限");
     }
 
     #[test]

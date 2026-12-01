@@ -102,3 +102,16 @@ export function formatTimeOfDay(iso: string): string {
 export function weekdayLabel(date = new Date()): string {
   return ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][date.getDay()] ?? "";
 }
+
+/**
+ * 专注时长（秒）→ 温和的时长句子。
+ * 不到 1 分钟 / N 分钟 / N 小时 M 分（M 为 0 时省略「M 分」）。
+ */
+export function formatDurationSec(sec: number): string {
+  const total = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+  if (total < 60) return "不到 1 分钟";
+  if (total < 3600) return `${Math.floor(total / 60)} 分钟`;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return minutes === 0 ? `${hours} 小时` : `${hours} 小时 ${minutes} 分`;
+}

@@ -15,6 +15,7 @@ pub mod plan_chat;
 pub mod session;
 pub mod settings;
 pub mod task;
+pub mod time;
 
 /// 冻结的 JSON Schema（供 intelligence 层校验 AI 输出）
 pub mod schema {
