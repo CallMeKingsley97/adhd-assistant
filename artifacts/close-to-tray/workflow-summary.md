@@ -1,0 +1,177 @@
+---
+task_id: TASK-ADHD-CLOSE-TO-TRAY-20261201
+stage: FINAL
+author: 最终汇总员
+date: 2026-12-02
+run_mode: auto
+---
+
+# 最终汇总：关闭主窗口后应用可达性（托盘/菜单栏 + 关闭行为）
+
+## 1. 任务概述与最终目标
+
+此前 Windows 安装版点击主窗关闭按钮后，窗口只是被隐藏；由于 capture / bar / settings
+三个隐藏窗口常驻，进程继续存活，但系统托盘没有任何入口，用户再也找不到正在运行的应用。
+
+最终目标：
+
+1. Windows 通知区域（任务栏右下角）与 macOS 菜单栏（屏幕顶部右侧）常驻托盘图标。
+2. 新增 `closeBehavior` 三态设置：`ask`（默认）/ `minimize_to_tray` / `quit`。
+3. 首次关闭且为 `ask` 时弹出应用内确认框：收进托盘/菜单栏、退出程序、记住我的选择（默认勾选）。
+4. 托盘左键恢复并聚焦主窗；右键菜单：打开主窗口 / 设置 / 退出程序。
+5. macOS 补齐 `RunEvent::Reopen`：无可见窗口时点 Dock 图标恢复主窗。
+6. 设置页新增「关闭与托盘」分区，文案按平台区分；老用户升级无迁移成本。
+
+流程判定：`size_class = medium`，建议运行模式 `auto`，全程无路由回退，各阶段 `retry_count = 0`。
+
+## 2. 产物索引
+
+| 阶段 | 产物 | 路径 |
+|------|------|------|
+| TASK-01 需求分析 | 需求报告（含 3 问澄清） | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/01-requirement/requirement-report.md` |
+| TASK-02 技术方案 | 技术方案 | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/02-design/tech-design.md` |
+| TASK-02 技术方案 | 执行计划（4 个 PT） | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/02-design/execution-plan.md` |
+| TASK-03 编码 | 变更报告 | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/03-code/change-report.md` |
+| TASK-03 契约 | IPC 契约（api_docs_path） | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/03-code/ipc-contract.md` |
+| CODE-REVIEW | 代码审查报告 | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/03-code/review-report.md` |
+| TASK-04 测试 | 测试报告 | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/04-e2e/test-report.md` |
+| TASK-04 测试 | 新增用例清单 | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/04-e2e/added-cases.md` |
+| FINAL | 本汇总 | `/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/close-to-tray/workflow-summary.md` |
+
+> 本需求无 HTTP API，`api_docs_path` 指向 Tauri IPC 契约文档；无数据库迁移、无新增前端依赖。
+
+## 3. 阶段执行结果
+
+| 阶段 | 执行角色 | 状态 | 人工门禁 | 关键结论 |
+|------|----------|------|----------|----------|
+| TASK-01 | main | completed | — | 3 项澄清确认：首次关闭询问并记住；macOS/Windows 两端都加托盘；设置说明 + 首次提示；文案按平台区分 |
+| TASK-02 | architect | completed | 通过 | closeBehavior 三态 + 应用内确认框 + `tray-icon` + macOS Reopen；4 个无依赖 PT，白名单 20 路径互斥；无 HTTP API、无 DB 迁移 |
+| TASK-03 | developer | completed | — | 4 PT 全部 PASS；Acceptance 32/32；未并行 spawn sub-developer（按允许路径顺序实现以保证跨 PT 契约一致） |
+| CODE-REVIEW | code-reviewer | completed | 通过 | **PASSED**：P0=0 / P1=0 / P2=4；R6 32/32 acceptance 且数量一致；用户确认不修 P2，直接进入测试 |
+| TASK-04 | test-engineer | completed | 通过 | 新增 5 个 Rust 单测 + 1 个前端脚本（56 checks），全部通过；未发现生产缺陷；真机项 not-run 并附人工步骤 |
+| TASK-05 | knowledge-engineer | skipped | — | 用户指示跳过知识沉淀 |
+
+## 4. 关键设计决策
+
+1. **`closeBehavior` 三态**
+   - `ask`（默认）/ `minimize_to_tray` / `quit`；Rust 枚举 serde snake_case，
+     `AppSettings.close_behavior` 序列化为 `closeBehavior`，store key `close_behavior`。
+   - 缺键回退 `Ask`（老用户升级无迁移、不会静默消失）；未知字面量返回 `StoreError::Corrupt`，
+     与 `theme` / `motion` 既有约定一致，不静默兜底。
+2. **应用内确认框，不引入原生 dialog 插件**
+   - Rust 在 `CloseRequested` 中向 main 窗口发事件，React 用既有 Radix `Dialog` 渲染；
+     不新增 `tauri-plugin-dialog` 依赖与 capability，避免重新扩大已被收窄的攻击面。
+   - 主按钮「收进托盘/菜单栏」、次按钮「退出程序」；「记住我的选择」每次打开默认勾选；
+     X / Esc / 遮罩只关闭弹窗，不调用命令，主窗保持打开。
+3. **托盘创建失败时「绝不 hide」**
+   - `minimize_to_tray` + 托盘不可用 → `app.exit(0)` 并记录 warn，绝不隐藏到无入口状态，
+     避免复刻本需求要修的「应用不可达」问题。
+   - 托盘创建失败不阻断启动，`TrayAvailability { available: false }` 供关闭策略降级。
+4. **macOS `Reopen`**
+   - 末尾由 `.run(generate_context!())` 改为 `build(...).run(callback)`；
+     `#[cfg(target_os = "macos")]` 内匹配 `RunEvent::Reopen { !has_visible_windows }` 恢复主窗，
+     其余平台用 `let _ = (app_handle, event);` 消除未使用告警。setup / 插件 / 命令注册不动。
+5. **关闭确认走窗口定向事件**
+   - 新事件 `window://close-requested`（payload `null`），由 `window.emit` 只发给 main，
+     不经 `adhd_shell::EventBus` 广播——避免 capture / bar / settings 每个窗口过滤。
+   - `emit` 失败回退：托盘可用则隐藏，否则退出。
+6. **新增命令 `window_close_action`**
+   - 参数 `{ action: "minimize_to_tray" | "quit", remember: boolean }`；
+     独立枚举在类型层面排除 `ask`；持久化失败只 warn，不阻断隐藏/退出动作。
+   - 命令数 43 → 44，归入 system 组；`build.rs` / capabilities / 自动权限文件同步生成。
+
+## 5. 验证结果
+
+| 验证项 | 结果 |
+|--------|------|
+| `cargo test --workspace` | **496 passed / 0 failed / 2 ignored**（基线 491 + 新增 5） |
+| `node src/dev/verify-close-to-tray.mjs` | **56/56 checks passed** |
+| `node src/dev/verify-mock-time.mjs`（回归） | **181/181 checks passed** |
+| `cargo clippy --workspace --all-targets` | 退出码 0，**无新增告警**（既有约 30 处告警均非本次引入） |
+| `cargo check --workspace` | 通过（含 `tray-icon` feature 编译） |
+| `pnpm typecheck` / `pnpm lint` / `pnpm build` | 全部通过（build 2314 modules） |
+| 命令表四方一致 | `COMMAND_NAMES` / `IPC_COMMAND_NAMES` / `build.rs::APP_COMMANDS` / `handlers!` 均 **44 条**且逐字一致 |
+| Acceptance 完成度 | 32/32 PASS（code-reviewer 独立复核）；新增脚本额外覆盖 ACL 与四面一致性 |
+| 生产缺陷 | 未发现 |
+
+## 6. 未修 P2（用户确认保留）
+
+| 编号 | 问题 | 未修理由 |
+|------|------|----------|
+| CR-001 | `crates/adhd-shell/src/routes/mod.rs:1` 注释仍写「43 条命令」 | 该文件不在任何 PT 白名单内，遵守白名单未改；不影响功能，建议后续顺手修正 |
+| CR-002 | `src-tauri/permissions/autogenerated/window_close_action.toml` 未跟踪且不在白名单 | 由 `tauri-build` 自动生成；提交时纳入版本控制即可，不阻塞构建 |
+| CR-003 | `close-confirm-dialog.tsx` 的 `max-w-[36rem]` 与默认 `w-[min(92vw,34rem)]` 冗余 | 纯样式冗余，`max-w` 实际不生效但无功能影响 |
+| CR-004 | mock/preview 无 `window://close-requested` 触发入口，无法走查确认框 | 本次验收未要求预览走查，真机行为由 TASK-04 覆盖；可选改进 |
+
+用户明确指示：4 个 P2 保留并记入总结；CR-002 在最终提交时纳入版本控制。
+
+## 7. 未运行（not-run）真机项
+
+以下项因当前为无界面环境、无法启动 Tauri 图形运行时，未自动执行；人工复现步骤见
+`04-e2e/test-report.md` §5（macOS §5.1 / Windows §5.2）：
+
+1. macOS 菜单栏图标常驻，左键恢复主窗（含最小化后 `unminimize`）。
+2. macOS 右键菜单三项（打开主窗口 / 设置 / 退出程序）及分隔线。
+3. macOS 关闭到菜单栏后点 Dock 图标恢复主窗（`RunEvent::Reopen` + `!has_visible_windows`）。
+4. 托盘菜单「退出程序」后进程结束、图标消失；重启后设置仍生效。
+5. Windows 系统托盘：首次关闭确认框、图标出现位置、左键恢复、右键菜单、退出后图标消失。
+6. Windows 再次启动 exe 不重复创建托盘。
+7. `CloseConfirmDialog` 组件交互（每次重置勾选、X/Esc 不调用命令）与设置页分段控件交互。
+8. 托盘创建失败降级路径（模拟移除默认窗口图标，预期 warn + 退出而非隐藏）。
+
+## 8. 剩余风险
+
+| 风险 | 说明 | 应对 |
+|------|------|------|
+| macOS 彩色图标观感 | 复用 `default_window_icon`（彩色 app 图标），深浅色菜单栏可读性待真机确认 | 已列为后续项：专用模板图 + `icon_as_template(true)` |
+| Windows 未编译/真机验证 | 本机为 macOS；`tray-icon` API 跨平台、`Reopen` 已 cfg 隔离，但左/右键行为未在 Windows 执行 | 发布前 Windows 真机验证 |
+| 托盘创建失败降级 | 仅纯函数单测 + 代码审查覆盖，实际 `create_tray` 失败分支未执行 | 真机按 §7 第 8 项模拟验证 |
+| mock 与真实广播 keys 不统一 | mock 发 `["closeBehavior"]`，真实后端发 `["close_behavior"]`；当前消费方不读 `keys` | 属 PT-03 明确取舍；后续若消费 `keys` 需统一 |
+| 前端首帧未订阅 | 关闭事件可能在前端订阅前丢失，此时主窗保持打开（安全，不丢可达性） | 再次关闭即可；无需额外处理 |
+
+## 9. 变更文件清单
+
+### 修改（16 个既有源码/配置文件）
+
+- `Cargo.toml`（启用 `tauri` 的 `tray-icon` feature）
+- `crates/adhd-domain/src/settings.rs`
+- `crates/adhd-store/src/codec.rs`
+- `crates/adhd-store/src/repo/settings.rs`
+- `crates/adhd-shell/src/lib.rs`
+- `crates/adhd-shell/src/routes/settings.rs`
+- `src-tauri/build.rs`
+- `src-tauri/capabilities/main.json`
+- `src-tauri/src/commands.rs`
+- `src-tauri/src/lib.rs`
+- `src-tauri/src/platform.rs`
+- `src/app/providers.tsx`
+- `src/features/settings/settings-view.tsx`
+- `src/lib/events.ts`
+- `src/lib/ipc.ts`
+- `src/lib/mock-transport.ts`
+
+### 新增（手写）
+
+- `src-tauri/src/tray.rs`（托盘 / 关闭策略 / 文案 / 单测）
+- `src/lib/tray-copy.ts`（平台判定与三套文案单一来源）
+- `src/features/main/close-confirm-dialog.tsx`（关闭确认弹窗）
+- `src/dev/verify-close-to-tray.mjs`（56 checks 验证脚本，TASK-04）
+- `artifacts/close-to-tray/03-code/ipc-contract.md`（IPC 契约文档）
+
+### 新增（构建生成，未跟踪）
+
+- `src-tauri/permissions/autogenerated/window_close_action.toml`
+
+## 10. 后续建议
+
+1. **真机验证**：按 `test-report.md` §5.1 / §5.2 在 macOS 与 Windows 桌面会话完成托盘、
+   菜单、Dock Reopen、退出图标消失与降级路径验证。
+2. **macOS 模板图标**：后续替换单色模板图并启用 `icon_as_template(true)`，改善深浅色可读性。
+3. **提交时纳入生成文件**：将 `src-tauri/permissions/autogenerated/window_close_action.toml`
+   一并纳入版本控制（仓库既有同类文件均被跟踪）。
+4. 可选清理：CR-001 注释 43 → 44、CR-003 删除冗余 `max-w`、CR-004 增加 mock 预览触发入口。
+
+## 11. 提交状态
+
+**未提交 git**：本次工作流只修改工作区并产出 artifacts，未执行任何 `git add` / `commit` / `push`。
+提交时机、分支与提交信息由用户/主线程决定。
