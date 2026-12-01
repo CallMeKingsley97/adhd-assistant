@@ -59,6 +59,7 @@ const APP_COMMANDS: &[&str] = &[
     "crisis_check",
     "bar_toggle",
     "window_show",
+    "window_close_action",
     "telemetry_event",
 ];
 

@@ -60,6 +60,7 @@
     "allow-crisis-check",
     "allow-bar-toggle",
     "allow-window-show",
+    "allow-window-close-action",
     "allow-telemetry-event"
   ]
 }

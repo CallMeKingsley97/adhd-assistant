@@ -1,4 +1,4 @@
-//! 43 条 Tauri 命令：薄封装，业务逻辑全在 `adhd_shell::routes`。
+//! 44 条 Tauri 命令：薄封装，业务逻辑全在 `adhd_shell::routes`。
 //!
 //! 约定（api-docs.md）：
 //! - 全部 `async`，统一 `Result<T, AppError>`；
@@ -14,13 +14,13 @@ use adhd_domain::llm::{LlmProfileInput, LlmProfileSummary, LlmTestResult};
 use adhd_domain::plan_chat::{PlanChatReply, PlanChatRequest, PlanChatStatus};
 use adhd_domain::plan::{DayPlan, EnergyLevel, PlanItemInput, PlanSuggestion};
 use adhd_domain::session::Session;
-use adhd_domain::settings::{AppSettings, ConsentId, ConsentState, SettingsPatch};
+use adhd_domain::settings::{AppSettings, CloseBehavior, ConsentId, ConsentState, SettingsPatch};
 use adhd_domain::task::{Granularity, Step, Task, TaskFilter, TaskPatch};
 use adhd_domain::time::TimeOverview;
 use adhd_domain::Date;
 use adhd_shell::platform::WindowLabel;
 use adhd_shell::routes;
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::state::TauriState;
 
@@ -426,6 +426,58 @@ pub async fn window_show(
     routes::system::window_show(&state.ctx, label, handoff).await
 }
 
+/// 执行关闭确认框里的选择（收进托盘 / 退出），并按需记住选择。
+#[tauri::command]
+pub async fn window_close_action(
+    app: tauri::AppHandle,
+    state: State<'_, TauriState>,
+    action: crate::tray::WindowCloseAction,
+    remember: bool,
+) -> Result<(), AppError> {
+    let behavior = action.as_behavior();
+
+    // 「记住我的选择」失败只记录 warn，不阻断用户已经做出的动作。
+    if remember {
+        let patch = SettingsPatch {
+            close_behavior: Some(behavior),
+            ..Default::default()
+        };
+        if let Err(err) = routes::settings::set(&state.ctx, patch).await {
+            tracing::warn!(
+                target: "adhd_tauri",
+                code = %err.code,
+                "remember close behavior failed"
+            );
+        }
+    }
+
+    match behavior {
+        CloseBehavior::MinimizeToTray => {
+            let tray_available = app
+                .try_state::<crate::tray::TrayAvailability>()
+                .map(|availability| availability.available)
+                .unwrap_or(false);
+            if tray_available {
+                if let Err(err) = state.ctx.platform.hide_window(WindowLabel::Main).await {
+                    tracing::warn!(target: "adhd_tauri", error = %err, "hide main window failed");
+                    return Err(AppError::from(err));
+                }
+            } else {
+                // 托盘不可用时隐藏主窗等于让应用消失，直接退出。
+                tracing::warn!(
+                    target: "adhd_tauri",
+                    "tray unavailable; quitting instead of hiding"
+                );
+                app.exit(0);
+            }
+        }
+        CloseBehavior::Quit => app.exit(0),
+        CloseBehavior::Ask => unreachable!("WindowCloseAction 不包含 ask"),
+    }
+
+    Ok(())
+}
+
 /// 遥测事件（opt-in 才入队）。
 #[tauri::command]
 pub async fn telemetry_event(
@@ -438,7 +490,7 @@ pub async fn telemetry_event(
 
 /// 全部命令名（清单供测试核对数量、命名与命名空间覆盖）。
 #[cfg(test)]
-pub const COMMAND_NAMES: [&str; 43] = [
+pub const COMMAND_NAMES: [&str; 44] = [
     "capture_submit",
     "capture_draft_get",
     "capture_draft_save",
@@ -481,6 +533,7 @@ pub const COMMAND_NAMES: [&str; 43] = [
     "crisis_check",
     "bar_toggle",
     "window_show",
+    "window_close_action",
     "telemetry_event",
 ];
 
@@ -490,9 +543,10 @@ mod tests {
 
     #[test]
     fn command_count_matches_contract() {
-        // 技术方案 §3.3.9 与 api-docs 冻结 43 条；`task_get` 已随任务返回步骤，
-        // 不需要额外的步骤查询命令；`time_overview` 为时间页新增的只读命令。
-        assert_eq!(COMMAND_NAMES.len(), 43);
+        // 技术方案 §3.3.9 与 api-docs 冻结 44 条；`task_get` 已随任务返回步骤，
+        // 不需要额外的步骤查询命令；`time_overview` 为时间页新增的只读命令；
+        // `window_close_action` 为关闭确认框的回传命令。
+        assert_eq!(COMMAND_NAMES.len(), 44);
         let mut sorted = COMMAND_NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -536,8 +590,14 @@ mod tests {
         for name in ["plan_chat_status", "plan_chat_send"] {
             assert!(COMMAND_NAMES.contains(&name), "缺少规划对话命令 {name}");
         }
-        // system 组必须四条齐全
-        for name in ["crisis_check", "bar_toggle", "window_show", "telemetry_event"] {
+        // system 组必须五条齐全
+        for name in [
+            "crisis_check",
+            "bar_toggle",
+            "window_show",
+            "window_close_action",
+            "telemetry_event",
+        ] {
             assert!(COMMAND_NAMES.contains(&name), "缺少 system 命令 {name}");
         }
     }

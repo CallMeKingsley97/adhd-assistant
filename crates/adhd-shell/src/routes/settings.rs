@@ -259,6 +259,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn close_behavior_persists_and_broadcasts() {
+        use adhd_domain::settings::{CloseBehavior, SettingsPatch};
+
+        let f = fixture();
+        let mut rx = f.ctx.bus.subscribe();
+
+        let next = set(
+            &f.ctx,
+            SettingsPatch {
+                close_behavior: Some(CloseBehavior::MinimizeToTray),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(next.close_behavior, CloseBehavior::MinimizeToTray);
+        assert_eq!(
+            get(&f.ctx).await.unwrap().settings.close_behavior,
+            CloseBehavior::MinimizeToTray,
+            "缓存必须同步更新"
+        );
+
+        let event = rx.try_recv().expect("设置变更后必须广播");
+        assert_eq!(event.topic, topic::SETTINGS_CHANGED);
+        assert_eq!(event.payload["keys"][0], "close_behavior");
+
+        let loaded = f.ctx.db.read(repo::load).unwrap();
+        assert_eq!(
+            loaded.close_behavior,
+            CloseBehavior::MinimizeToTray,
+            "数据库必须与缓存、广播一致"
+        );
+    }
+
+    #[tokio::test]
     async fn out_of_range_font_scale_is_rejected() {
         let f = fixture();
         let err = set(

@@ -1,5 +1,5 @@
 /**
- * 浏览器内存后端：实现 43 条命令与 11 类事件，供 `pnpm dev` 与
+ * 浏览器内存后端：实现 44 条命令与 13 类事件，供 `pnpm dev` 与
  * `preview.html` 在无 Rust 后端时完整走查交互。
  *
  * 它不是产品事实源：数据只存在内存，刷新即回到种子状态。
@@ -21,6 +21,7 @@ import type {
   Bucket,
   CaptureRequest,
   CaptureResult,
+  CloseBehavior,
   CompassionCtx,
   CompassionTag,
   CompassionUtterance,
@@ -145,6 +146,7 @@ function defaultSettings(): AppSettings {
     theme: "auto",
     barVisible: true,
     hideBarOnFullscreen: true,
+    closeBehavior: "ask",
     ageGate: "adult",
     locale: "zh-CN",
   };
@@ -1828,6 +1830,14 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
     if (typeof patch.dayCloseTime === "string" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(patch.dayCloseTime)) {
       return fail("E001", "日终时间需为 HH:MM");
     }
+    if (
+      patch.closeBehavior !== undefined &&
+      patch.closeBehavior !== "ask" &&
+      patch.closeBehavior !== "minimize_to_tray" &&
+      patch.closeBehavior !== "quit"
+    ) {
+      return fail("E001", "closeBehavior 取值无效");
+    }
     state.settings = { ...state.settings, ...patch };
     emit(EVENTS.settingsChanged, { keys: Object.keys(patch) });
     emitBar();
@@ -2085,6 +2095,25 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
     if (handoff?.kind === "breakdown" && handoff.taskId) {
       emit(EVENTS.breakdownRequested, { taskId: handoff.taskId });
     }
+    return null;
+  },
+
+  async window_close_action(raw) {
+    const action = raw.action as CloseBehavior | undefined;
+    if (action !== "minimize_to_tray" && action !== "quit") {
+      return fail("E001", "action 取值无效");
+    }
+    const remember = Boolean(raw.remember);
+    if (remember) {
+      state.settings.closeBehavior = action;
+      // 沿用 mock 现有 camelCase keys 约定（如 barVisible）；真实后端广播的是
+      // store key `close_behavior`，消费方目前只读 reason，不读 keys。
+      emit(EVENTS.settingsChanged, { keys: ["closeBehavior"] });
+    }
+    if (typeof console !== "undefined") {
+      console.debug(`[mock] window_close_action(${action}, remember=${remember})`);
+    }
+    // mock 不真正隐藏/退出：浏览器里关闭窗口会中断走查。
     return null;
   },
 

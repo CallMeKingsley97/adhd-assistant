@@ -1,5 +1,5 @@
 /**
- * IPC 契约的 TypeScript 镜像（43 条命令，12 个命名空间）。
+ * IPC 契约的 TypeScript 镜像（44 条命令，12 个命名空间）。
  *
  * 唯一事实来源：artifacts/adhd-assistant/02-design/tech-design.md §3.3.4 与
  * crates/adhd-domain 的 serde 形态（字段 camelCase、枚举 snake_case）。
@@ -384,6 +384,9 @@ export type AsrMode = "local" | "cloud";
 export type MotionPreference = "auto" | "reduce" | "full";
 export type ThemeMode = "auto" | "light" | "dark";
 export type AgeGate = "unknown" | "adult" | "blocked_minor";
+export type CloseBehavior = "ask" | "minimize_to_tray" | "quit";
+/** 关闭确认框回传的动作：类型层面排除 `ask`。 */
+export type CloseAction = "minimize_to_tray" | "quit";
 
 export interface AppSettings {
   tone: ToneStyle;
@@ -402,6 +405,7 @@ export interface AppSettings {
   theme: ThemeMode;
   barVisible: boolean;
   hideBarOnFullscreen: boolean;
+  closeBehavior: CloseBehavior;
   ageGate: AgeGate;
   locale: string;
 }
@@ -425,6 +429,7 @@ export type SettingsPatch = Partial<
     | "theme"
     | "barVisible"
     | "hideBarOnFullscreen"
+    | "closeBehavior"
   >
 >;
 
@@ -672,7 +677,7 @@ export interface UpdateAvailablePayload {
   version: string;
 }
 
-/** 43 条 wire 命令名（与 §3.3.9 表逐项一致）。 */
+/** 44 条 wire 命令名（与 §3.3.9 表逐项一致）。 */
 export const IPC_COMMAND_NAMES = [
   "capture_submit",
   "capture_draft_get",
@@ -716,6 +721,7 @@ export const IPC_COMMAND_NAMES = [
   "crisis_check",
   "bar_toggle",
   "window_show",
+  "window_close_action",
   "telemetry_event",
 ] as const;
 
@@ -808,6 +814,8 @@ export const ipc = {
   barToggle: (visible: boolean) => call<boolean>("bar_toggle", { visible }),
   windowShow: (label: WindowLabel, handoff?: WindowHandoff | null) =>
     call<void>("window_show", { label, handoff: handoff ?? null }),
+  windowCloseAction: (action: CloseAction, remember: boolean) =>
+    call<void>("window_close_action", { action, remember }),
   telemetryEvent: (name: TelemetryEventName, props: Record<string, Scalar>) =>
     call<void>("telemetry_event", { name, props }),
 } as const;

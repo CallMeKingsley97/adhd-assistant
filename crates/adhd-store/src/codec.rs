@@ -6,7 +6,9 @@
 use adhd_domain::blocker::{BlockerType, DetectSource};
 use adhd_domain::evidence::EvidenceKind;
 use adhd_domain::plan::{Bucket, EnergyLevel};
-use adhd_domain::settings::{AgeGate, AsrMode, ConsentId, MotionPreference, ThemeMode, ToneStyle};
+use adhd_domain::settings::{
+    AgeGate, AsrMode, CloseBehavior, ConsentId, MotionPreference, ThemeMode, ToneStyle,
+};
 use adhd_domain::task::{CaptureSource, Granularity, InferenceMode, StepKind, TaskStatus};
 use adhd_domain::session::{EndReason, SessionState};
 use adhd_domain::{Date, Timestamp};
@@ -382,6 +384,27 @@ pub mod age_gate {
     }
 }
 
+pub mod close_behavior {
+    use super::*;
+
+    pub fn to_str(b: CloseBehavior) -> &'static str {
+        match b {
+            CloseBehavior::Ask => "ask",
+            CloseBehavior::MinimizeToTray => "minimize_to_tray",
+            CloseBehavior::Quit => "quit",
+        }
+    }
+
+    pub fn from_str(raw: &str) -> Result<CloseBehavior, StoreError> {
+        Ok(match raw {
+            "ask" => CloseBehavior::Ask,
+            "minimize_to_tray" => CloseBehavior::MinimizeToTray,
+            "quit" => CloseBehavior::Quit,
+            _ => return Err(unknown("close_behavior", raw)),
+        })
+    }
+}
+
 // 未使用的宏在后续扩展迁移时可能会用到；移除以避免告警。
 #[allow(dead_code)]
 fn _codec_marker() {}
@@ -425,6 +448,22 @@ mod tests {
             energy::from_int(9),
             Err(StoreError::Corrupt(_))
         ));
+        assert!(matches!(
+            close_behavior::from_str("bogus"),
+            Err(StoreError::Corrupt(_))
+        ));
+    }
+
+    #[test]
+    fn close_behavior_codec_roundtrips_all_values() {
+        for (behavior, raw) in [
+            (CloseBehavior::Ask, "ask"),
+            (CloseBehavior::MinimizeToTray, "minimize_to_tray"),
+            (CloseBehavior::Quit, "quit"),
+        ] {
+            assert_eq!(close_behavior::to_str(behavior), raw);
+            assert_eq!(close_behavior::from_str(raw).unwrap(), behavior);
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@ import { useSettingsStore } from "../store/settings.store";
 import { useTasksStore } from "../store/tasks.store";
 import { useUiStore } from "../store/ui.store";
 import { ErrorBoundary } from "./error-boundary";
+import { CloseConfirmDialog } from "../features/main/close-confirm-dialog";
 import { ConsentDialog } from "../features/settings/consent-flow";
 
 export type WindowKind = "main" | "capture" | "bar" | "settings" | "preview";
@@ -220,6 +221,7 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
       {ready ? <ErrorBoundary>{children}</ErrorBoundary> : null}
       {windowKind !== "capture" && windowKind !== "bar" ? <CrisisDialog /> : null}
       {windowKind !== "bar" ? <ConsentDialog /> : null}
+      {windowKind === "main" ? <CloseConfirmDialog /> : null}
       <ToastViewport />
     </>
   );

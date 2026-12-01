@@ -27,6 +27,7 @@ export const EVENTS = {
   consentRequired: "consent://required",
   crisisTriggered: "crisis://triggered",
   settingsChanged: "settings://changed",
+  closeRequested: "window://close-requested",
   updateAvailable: "app://update-available",
 } as const;
 
@@ -44,6 +45,7 @@ export interface AppEventMap {
   "consent://required": ConsentRequiredPayload;
   "crisis://triggered": CrisisTriggeredPayload;
   "settings://changed": SettingsChangedPayload;
+  "window://close-requested": null;
   "app://update-available": UpdateAvailablePayload;
 }
 

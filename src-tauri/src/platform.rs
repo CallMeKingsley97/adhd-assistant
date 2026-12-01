@@ -85,6 +85,11 @@ impl TauriPlatform {
 impl Platform for TauriPlatform {
     async fn show_window(&self, label: WindowLabel) -> Result<(), PlatformError> {
         let win = self.ensure_window(label)?;
+        // 托盘 / Dock 恢复主窗时，窗口可能仍是最小化状态：先还原再显示，
+        // 否则任务栏图标只闪一下，用户看不到窗口。
+        if label == WindowLabel::Main {
+            let _ = win.unminimize();
+        }
         // 捕获窗每次重新出现都回到输入态尺寸：结果卡/危机卡会让窗口临时变高，
         // 若不复位，下次呼出会看到一大片空白。
         if label == WindowLabel::Capture {

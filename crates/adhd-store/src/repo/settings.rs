@@ -5,7 +5,8 @@
 //! 校验（取值范围）在 `AppSettings::validate` 统一做，本模块只负责存取。
 
 use adhd_domain::settings::{
-    AppSettings, AsrMode, ConsentId, ConsentState, MotionPreference, SettingsPatch, ToneStyle,
+    AppSettings, AsrMode, CloseBehavior, ConsentId, ConsentState, MotionPreference, SettingsPatch,
+    ToneStyle,
 };
 use adhd_domain::Timestamp;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -32,6 +33,7 @@ pub mod keys {
     pub const THEME: &str = "theme";
     pub const BAR_VISIBLE: &str = "bar_visible";
     pub const HIDE_BAR_ON_FULLSCREEN: &str = "hide_bar_on_fullscreen";
+    pub const CLOSE_BEHAVIOR: &str = "close_behavior";
     pub const AGE_GATE: &str = "age_gate";
     pub const LOCALE: &str = "locale";
     /// 捕获窗崩溃恢复草稿（加密存放）
@@ -88,6 +90,13 @@ fn read_asr(conn: &Connection) -> Result<AsrMode, StoreError> {
     }
 }
 
+fn read_close_behavior(conn: &Connection) -> Result<CloseBehavior, StoreError> {
+    match read_plain(conn, keys::CLOSE_BEHAVIOR)? {
+        Some(v) => codec::close_behavior::from_str(&v),
+        None => Ok(CloseBehavior::default()),
+    }
+}
+
 /// 读取全量设置。缺失键用默认值补齐。
 pub fn load(conn: &Connection) -> Result<AppSettings, StoreError> {
     let d = AppSettings::default();
@@ -134,6 +143,7 @@ pub fn load(conn: &Connection) -> Result<AppSettings, StoreError> {
             read_plain(conn, keys::HIDE_BAR_ON_FULLSCREEN)?,
             d.hide_bar_on_fullscreen,
         ),
+        close_behavior: read_close_behavior(conn)?,
         age_gate: match read_plain(conn, keys::AGE_GATE)? {
             Some(v) => codec::age_gate::from_str(&v)?,
             None => d.age_gate,
@@ -228,6 +238,14 @@ pub fn apply_patch_in_tx(
     }
     set_bool!(patch.bar_visible, keys::BAR_VISIBLE);
     set_bool!(patch.hide_bar_on_fullscreen, keys::HIDE_BAR_ON_FULLSCREEN);
+    if let Some(v) = patch.close_behavior {
+        put_plain_in_tx(
+            tx,
+            keys::CLOSE_BEHAVIOR,
+            codec::close_behavior::to_str(v),
+            now,
+        )?;
+    }
     let _ = crypto; // 当前补丁里没有必须加密的项；保留参数以便未来扩展
     Ok(())
 }
@@ -377,6 +395,9 @@ pub fn changed_keys(patch: &SettingsPatch) -> Vec<&'static str> {
     if patch.hide_bar_on_fullscreen.is_some() {
         out.push(keys::HIDE_BAR_ON_FULLSCREEN);
     }
+    if patch.close_behavior.is_some() {
+        out.push(keys::CLOSE_BEHAVIOR);
+    }
     out
 }
 
@@ -413,4 +434,54 @@ pub fn load_consents(conn: &Connection) -> Result<Vec<ConsentState>, StoreError>
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_close_behavior_defaults_to_ask() {
+        let f = crate::test_support::fixture();
+        let loaded = f.db().read(load).unwrap();
+        assert_eq!(loaded.close_behavior, CloseBehavior::Ask);
+    }
+
+    #[test]
+    fn close_behavior_patch_writes_plain_text_and_roundtrips() {
+        let f = crate::test_support::fixture();
+        let crypto = f.crypto();
+        let patch = SettingsPatch {
+            close_behavior: Some(CloseBehavior::Quit),
+            ..Default::default()
+        };
+        assert_eq!(changed_keys(&patch), vec![keys::CLOSE_BEHAVIOR]);
+
+        f.db()
+            .write_tx(move |tx| apply_patch_in_tx(tx, &crypto, &patch, adhd_domain::now()))
+            .unwrap();
+
+        let loaded = f.db().read(load).unwrap();
+        assert_eq!(loaded.close_behavior, CloseBehavior::Quit);
+        assert_eq!(
+            f.db()
+                .read(|conn| get_plain(conn, keys::CLOSE_BEHAVIOR))
+                .unwrap()
+                .as_deref(),
+            Some("quit")
+        );
+    }
+
+    #[test]
+    fn unknown_close_behavior_literal_is_corrupt() {
+        let f = crate::test_support::fixture();
+        f.db()
+            .write_tx(|tx| put_plain_in_tx(tx, keys::CLOSE_BEHAVIOR, "bogus", adhd_domain::now()))
+            .unwrap();
+        let err = f.db().read(load).unwrap_err();
+        assert!(
+            matches!(err, StoreError::Corrupt(_)),
+            "未知值必须报 Corrupt"
+        );
+    }
 }

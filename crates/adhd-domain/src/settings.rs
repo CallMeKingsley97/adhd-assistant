@@ -77,6 +77,21 @@ impl Default for AsrMode {
     }
 }
 
+/// 关闭主窗口后的行为。
+///
+/// 默认 `Ask`：首次关闭询问用户，用户记住选择后写入具体值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseBehavior {
+    /// 每次关闭主窗时询问（默认）
+    #[default]
+    Ask,
+    /// 收进系统托盘 / 菜单栏
+    MinimizeToTray,
+    /// 退出整个应用
+    Quit,
+}
+
 /// 全量设置。默认值必须满足：通知关、遥测关、语音本地、语气温和。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,6 +128,8 @@ pub struct AppSettings {
     pub bar_visible: bool,
     /// 全屏应用时隐藏悬浮条
     pub hide_bar_on_fullscreen: bool,
+    /// 关闭主窗口后的行为（默认询问）
+    pub close_behavior: CloseBehavior,
     /// 年龄闸门（<18 被阻断）
     pub age_gate: AgeGate,
     /// UI 语言
@@ -138,6 +155,7 @@ impl Default for AppSettings {
             theme: ThemeMode::Auto,
             bar_visible: true,
             hide_bar_on_fullscreen: true,
+            close_behavior: CloseBehavior::Ask,
             age_gate: AgeGate::Adult,
             locale: "zh-CN".into(),
         }
@@ -249,6 +267,8 @@ pub struct SettingsPatch {
     pub bar_visible: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_bar_on_fullscreen: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_behavior: Option<CloseBehavior>,
 }
 
 impl SettingsPatch {
@@ -284,6 +304,7 @@ impl SettingsPatch {
         set_if_some!(theme);
         set_if_some!(bar_visible);
         set_if_some!(hide_bar_on_fullscreen);
+        set_if_some!(close_behavior);
     }
 }
 
@@ -302,6 +323,18 @@ mod tests {
         assert!(s.hide_bar_on_fullscreen);
         assert_eq!(s.font_scale, 1.0);
         assert_eq!(s.reduce_motion, MotionPreference::Auto, "动效默认跟随系统");
+        assert_eq!(s.close_behavior, CloseBehavior::Ask, "关闭行为默认询问");
+    }
+
+    #[test]
+    fn close_behavior_serializes_as_snake_case_under_camel_case_key() {
+        let json = serde_json::to_value(AppSettings::default()).unwrap();
+        assert_eq!(json["closeBehavior"], "ask");
+        assert_eq!(
+            serde_json::to_value(CloseBehavior::MinimizeToTray).unwrap(),
+            "minimize_to_tray"
+        );
+        assert_eq!(serde_json::to_value(CloseBehavior::Quit).unwrap(), "quit");
     }
 
     #[test]
@@ -348,6 +381,26 @@ mod tests {
         assert_eq!(s.tone, ToneStyle::Direct);
         assert_eq!(s.font_scale, 1.2);
         assert!(!s.notifications_enabled, "未提供的字段不得被改动");
+    }
+
+    #[test]
+    fn close_behavior_patch_wire_shape_and_apply() {
+        // 线上 SettingsPatch 形状：camelCase 键 + snake_case 枚举值。
+        let patch: SettingsPatch =
+            serde_json::from_value(serde_json::json!({ "closeBehavior": "minimize_to_tray" }))
+                .expect("SettingsPatch 必须接受 closeBehavior 键");
+        assert_eq!(patch.close_behavior, Some(CloseBehavior::MinimizeToTray));
+
+        let mut s = AppSettings::default();
+        patch.apply_to(&mut s);
+        assert_eq!(s.close_behavior, CloseBehavior::MinimizeToTray);
+        assert_eq!(s.tone, ToneStyle::Gentle, "未提供的字段不得被改动");
+        assert_eq!(s.locale, "zh-CN", "未提供的字段不得被改动");
+
+        let err = serde_json::from_value::<SettingsPatch>(
+            serde_json::json!({ "closeBehavior": "bogus" }),
+        );
+        assert!(err.is_err(), "非法 closeBehavior 必须被 serde 拒绝");
     }
 
     #[test]

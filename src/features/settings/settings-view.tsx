@@ -12,12 +12,14 @@ import { TONE_META } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import type {
   AsrMode,
+  CloseBehavior,
   ConsentId,
   MotionPreference,
   SettingsPatch,
   ThemeMode,
   ToneStyle,
 } from "../../lib/ipc";
+import { trayCopy } from "../../lib/tray-copy";
 import { useSettingsStore } from "../../store/settings.store";
 import { useUiStore } from "../../store/ui.store";
 import { LlmProfilesSection } from "./llm-profiles-section";
@@ -57,6 +59,7 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
   const [captureKey, setCaptureKey] = useState("");
   const [barKey, setBarKey] = useState("");
   const [dayClose, setDayClose] = useState("");
+  const copy = trayCopy();
 
   useEffect(() => {
     if (!settings) return;
@@ -322,6 +325,22 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
               checked={settings.hideBarOnFullscreen}
               onCheckedChange={(next) => void save({ hideBarOnFullscreen: next })}
             />
+          </Section>
+
+          <Section title="关闭与托盘" description={copy.settingsDescription}>
+            <Segmented<CloseBehavior>
+              label="关闭主窗口时"
+              options={[
+                { value: "ask", label: "询问我" },
+                { value: "minimize_to_tray", label: copy.minimizeOption },
+                { value: "quit", label: "退出程序" },
+              ]}
+              value={settings.closeBehavior ?? "ask"}
+              onChange={(next) => void save({ closeBehavior: next })}
+            />
+            <p className="t-micro text-ink-3">
+              {`选「${copy.minimizeOption}」后，可在${copy.location}找到图标并重新打开；选「退出程序」会结束本次使用。`}
+            </p>
           </Section>
 
           <Section title="提醒与快捷键">

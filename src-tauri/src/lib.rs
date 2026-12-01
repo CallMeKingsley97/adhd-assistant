@@ -5,8 +5,9 @@ mod commands;
 mod fullscreen;
 mod platform;
 mod state;
+mod tray;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 /// 命令注册表。新增命令必须同步加到这里与 `src/lib/ipc.ts`。
 macro_rules! handlers {
@@ -54,6 +55,7 @@ macro_rules! handlers {
             commands::crisis_check,
             commands::bar_toggle,
             commands::window_show,
+            commands::window_close_action,
             commands::telemetry_event,
         ]
     };
@@ -72,6 +74,7 @@ pub fn run() {
         // 单实例：第二次启动唤起已有窗口，而不是开第二个进程
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
             }
@@ -88,6 +91,23 @@ pub fn run() {
         .setup(|app| {
             let state = state::TauriState::bootstrap(app.handle())
                 .map_err(|e| format!("bootstrap failed: {e}"))?;
+
+            // 托盘在 bootstrap 之后、状态 manage 之前创建一次；失败只降级，不阻断启动。
+            let tray_available = match tray::create_tray(app.handle(), &state.ctx.settings_now().locale)
+            {
+                Ok(()) => true,
+                Err(err) => {
+                    tracing::warn!(
+                        target: "adhd_tauri",
+                        error = %err,
+                        "tray icon unavailable; close-to-tray falls back to quit"
+                    );
+                    false
+                }
+            };
+            app.manage(tray::TrayAvailability {
+                available: tray_available,
+            });
 
             // 事件桥 + 调度器需要在 async 运行时里跑。
             // `AppContext` 是克隆廉价的（db/platform/clock 都是 Arc），先取出副本再 manage。
@@ -109,18 +129,80 @@ pub fn run() {
             app.manage(state);
             Ok(())
         })
-        // 主窗关闭 = 隐藏到托盘，而不是退出
+        // 主窗关闭按 closeBehavior 分流：询问 / 隐藏到托盘 / 退出。
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    api.prevent_close();
-                    let _ = window.hide();
+            let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
+            if window.label() != "main" {
+                return;
+            }
+            api.prevent_close();
+
+            let app = window.app_handle();
+            let tray_available = app
+                .try_state::<tray::TrayAvailability>()
+                .map(|state| state.available)
+                .unwrap_or(false);
+
+            let action = match app.try_state::<state::TauriState>() {
+                Some(state) => tray::close_request_action(
+                    state.ctx.settings_now().close_behavior,
+                    tray_available,
+                ),
+                None => {
+                    // 启动早期状态尚未就绪：托盘可用则隐藏，否则退出，绝不留在
+                    // 一个没有任何入口的隐藏窗口里。
+                    tracing::warn!(target: "adhd_tauri", "close requested before state ready");
+                    if tray_available {
+                        tray::CloseRequestAction::Hide
+                    } else {
+                        tray::CloseRequestAction::Quit
+                    }
+                }
+            };
+
+            match action {
+                tray::CloseRequestAction::Hide => {
+                    if let Err(err) = window.hide() {
+                        tracing::warn!(target: "adhd_tauri", error = %err, "hide main window failed");
+                    }
+                }
+                tray::CloseRequestAction::Quit => app.exit(0),
+                tray::CloseRequestAction::Prompt => {
+                    // 窗口定向事件：只发给 main，不经 EventBus 广播到其他窗口。
+                    if let Err(err) = window.emit(tray::EVENT_CLOSE_REQUESTED, ()) {
+                        tracing::warn!(
+                            target: "adhd_tauri",
+                            error = %err,
+                            "close-requested emit failed"
+                        );
+                        if tray_available {
+                            let _ = window.hide();
+                        } else {
+                            app.exit(0);
+                        }
+                    }
                 }
             }
         })
         .invoke_handler(handlers!())
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } = event
+            {
+                if !has_visible_windows {
+                    tray::reveal_main(app_handle);
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app_handle, event);
+        });
 }
 
 /// 移动端入口占位（M2 不承诺移动端，但 Tauri 需要该符号）。
