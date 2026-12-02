@@ -1,5 +1,7 @@
-import type { ReactNode } from "react";
+import { motion } from "motion/react";
+import { useId, type ReactNode } from "react";
 
+import { SPRING_SNAPPY } from "../../lib/motion";
 import { cn } from "./cn";
 
 export interface SegmentedOption<T extends string> {
@@ -17,7 +19,7 @@ export interface SegmentedProps<T extends string> {
   className?: string;
 }
 
-/** 单选用分段控件：每个选项都是不小于 36px 的按钮。 */
+/** 单选用分段控件：带弹簧滑动高光胶囊，每个选项不小于 36px。 */
 export function Segmented<T extends string>({
   options,
   value,
@@ -26,12 +28,14 @@ export function Segmented<T extends string>({
   disabled = false,
   className,
 }: SegmentedProps<T>) {
+  const pillId = useId();
+
   return (
     <div
       role="group"
       aria-label={label}
       className={cn(
-        "inline-flex flex-wrap items-center gap-1 rounded-control border border-line bg-sunken p-1",
+        "inline-flex flex-wrap items-center gap-1 rounded-control border border-line bg-sunken/85 p-1 shadow-[inset_0_1px_2px_#261a2a0a]",
         className,
       )}
     >
@@ -46,14 +50,20 @@ export function Segmented<T extends string>({
             onClick={() => onChange(option.value)}
             title={option.hint}
             className={cn(
-              "h-9 rounded-chip border px-3 t-caption transition-colors",
+              "pressable relative isolate h-9 rounded-chip px-3.5 t-caption font-medium transition-colors",
               "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]",
-              active
-                ? "border-line bg-surface text-ink"
-                : "border-transparent text-ink-2 hover:text-ink",
+              active ? "text-ink" : "text-ink-2 hover:text-ink",
               disabled && "opacity-50",
             )}
           >
+            {active ? (
+              <motion.span
+                layoutId={`segmented-pill-${pillId}`}
+                transition={SPRING_SNAPPY}
+                aria-hidden
+                className="absolute inset-0 -z-10 rounded-chip border border-line bg-surface shadow-[inset_0_1px_0_var(--highlight-top),0_1px_3px_#261a2a12]"
+              />
+            ) : null}
             {option.label}
           </button>
         );

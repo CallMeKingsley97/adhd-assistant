@@ -1,11 +1,14 @@
 import { BookOpen, CalendarDays, Check, Clock3, Leaf, PenLine, Settings, Sparkles } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Kbd } from "../../components/ui/kbd";
 import { EVENTS, useAppEvent } from "../../lib/events";
 import { errorMessage } from "../../lib/errors";
 import { ENERGY_META } from "../../lib/domain";
 import type { Task } from "../../lib/ipc";
+import { SPRING_SNAPPY, SPRING_UI } from "../../lib/motion";
 import { formatMonthDay, weekdayLabel } from "../../lib/time";
 import { hideWindow, openWindow } from "../../lib/windows";
 import { usePlanStore } from "../../store/plan.store";
@@ -127,11 +130,51 @@ export function MainShell({
     setBlockerTask(null);
   }
 
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent): void {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey || event.shiftKey || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "1") {
+        event.preventDefault();
+        selectTab("today");
+      } else if (event.key === "2") {
+        event.preventDefault();
+        selectTab("ledger");
+      } else if (event.key === "3") {
+        event.preventDefault();
+        selectTab("plan");
+      } else if (event.key === "4") {
+        event.preventDefault();
+        selectTab("time");
+      } else if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        void openWindow("capture");
+      } else if (event.key === ",") {
+        event.preventDefault();
+        void hideWindow("capture");
+        setBreakdownTask(null);
+        setBlockerTask(null);
+        void openWindow("settings");
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <div className="workspace bg-canvas text-ink">
       <aside className="workspace-rail" aria-label="工作区侧边栏">
         <div className="flex items-center gap-2.5 px-1">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-spotlight text-spotlight-accent">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-spotlight text-spotlight-accent shadow-[inset_0_1px_0_var(--highlight-spotlight),0_2px_8px_#261a2a24]">
             <Sparkles size={18} aria-hidden />
           </span>
           <div className="workspace-brand-copy min-w-0">
@@ -143,14 +186,23 @@ export function MainShell({
         <nav aria-label="主导航" className="workspace-nav">
           {TABS.map((item) => {
             const Icon = item.icon;
+            const active = tab === item.value;
             return (
               <button
                 key={item.value}
                 type="button"
-                aria-current={tab === item.value ? "page" : undefined}
+                aria-current={active ? "page" : undefined}
                 onClick={() => selectTab(item.value)}
-                className="workspace-nav-button t-body-strong"
+                className="workspace-nav-button pressable t-body-strong"
               >
+                {active ? (
+                  <motion.span
+                    layoutId="workspace-nav-pill"
+                    transition={SPRING_SNAPPY}
+                    aria-hidden
+                    className="absolute inset-0 -z-10 rounded-control border border-line bg-surface shadow-[inset_0_1px_0_var(--highlight-top),0_1px_4px_#261a2a0f]"
+                  />
+                ) : null}
                 <Icon size={17} aria-hidden />
                 {item.label}
               </button>
@@ -159,7 +211,7 @@ export function MainShell({
         </nav>
 
         <div className="workspace-rail-footer">
-          <div className="rounded-card border border-line bg-surface p-3">
+          <div className="card-surface rounded-card border border-line bg-surface p-3">
             <div className="section-kicker eyebrow"><Leaf size={13} aria-hidden /> 今日节奏</div>
             {plan ? (
               <p className="t-caption mt-2 text-ink-2">
@@ -171,12 +223,17 @@ export function MainShell({
           </div>
           <Button
             variant="primary"
-            className="w-full justify-start max-[44rem]:w-auto"
+            className="w-full justify-between max-[44rem]:w-auto"
             aria-label="记下一件事"
             onClick={() => void openWindow("capture")}
           >
-            <PenLine size={16} aria-hidden />
-            <span>记下一件事</span>
+            <span className="inline-flex items-center gap-2">
+              <PenLine size={16} aria-hidden />
+              <span>记下一件事</span>
+            </span>
+            <Kbd className="hidden border-white/25 bg-white/15 text-[var(--action-fg)] min-[44rem]:inline-flex">
+              ⌘N
+            </Kbd>
           </Button>
           <button
             type="button"
@@ -187,7 +244,7 @@ export function MainShell({
               setBlockerTask(null);
               void openWindow("settings");
             }}
-            className="flex min-h-10 w-full items-center gap-2 rounded-control px-3 text-left t-caption text-ink-2 transition-colors hover:bg-sunken hover:text-ink focus-visible:ring-2 focus-visible:ring-focus-ring max-[44rem]:w-auto"
+            className="pressable flex min-h-10 w-full items-center gap-2 rounded-control px-3 text-left t-caption text-ink-2 transition-colors hover:bg-sunken/80 hover:text-ink focus-visible:ring-2 focus-visible:ring-focus-ring max-[44rem]:w-auto"
           >
             <Settings size={16} aria-hidden />
             <span>设置与偏好</span>
@@ -196,84 +253,94 @@ export function MainShell({
       </aside>
 
       <main className="min-h-0 overflow-y-auto">
-        {tab === "today" ? (
-          <div className="workspace-page">
-            <header className="mb-7 flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="eyebrow text-action">
-                  {formatMonthDay()} · {weekdayLabel()}
-                  {plan?.energy ? ` · ${ENERGY_META[plan.energy].label}` : ""}
-                </p>
-                <h1 className="editorial-title mt-1 text-ink">今天，先照顾眼前这一步。</h1>
-                <p className="t-caption mt-2 text-ink-2">不用想完整天，先给现在的自己一个小小的开始。</p>
-              </div>
-              {session ? (
-                <span className="inline-flex items-center gap-2 rounded-pill border border-line bg-surface px-3 py-1.5 t-caption text-ink-2">
-                  <span className="h-2 w-2 rounded-pill bg-time" aria-hidden />
-                  专注进行中
-                </span>
-              ) : null}
-            </header>
-
-            <div className="workspace-grid">
-              <section aria-label={session ? "当前专注" : "下一步"}>
-                {session ? (
-                  <TimerView onOpenBlocker={openBlocker} />
-                ) : (
-                  <NextStepView onOpenBreakdown={openBreakdown} onOpenBlocker={openBlocker} />
-                )}
-              </section>
-              <aside className="space-y-3" aria-label="今日提示">
-                <div className="rounded-card border border-line bg-surface p-4">
-                  <div className="section-kicker eyebrow">
-                    <Clock3 size={13} aria-hidden />
-                    给今天一点余地
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={tab}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={SPRING_UI}
+          >
+            {tab === "today" ? (
+              <div className="workspace-page">
+                <header className="mb-7 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="eyebrow text-action">
+                      {formatMonthDay()} · {weekdayLabel()}
+                      {plan?.energy ? ` · ${ENERGY_META[plan.energy].label}` : ""}
+                    </p>
+                    <h1 className="editorial-title mt-1 text-ink">今天，先照顾眼前这一步。</h1>
+                    <p className="t-caption mt-2 text-ink-2">不用想完整天，先给现在的自己一个小小的开始。</p>
                   </div>
-                  <p className="t-caption mt-2 text-ink-2">
-                    {plan
-                      ? `已为今天留出 ${plan.capacityMin} 分钟的空间。做完一小步，也可以停下来。`
-                      : "还没有计划也没关系。今天可以从眼前的一小步开始。"}
-                  </p>
-                  {plan?.items.length ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="mt-3 px-0"
-                      onClick={() => selectTab("plan")}
-                    >
-                      看看今天的安排
-                    </Button>
+                  {session ? (
+                    <span className="card-surface inline-flex items-center gap-2 rounded-pill border border-line bg-surface px-3.5 py-1.5 t-caption text-ink-2">
+                      <span className="h-2 w-2 animate-pulse rounded-pill bg-time" aria-hidden />
+                      专注进行中
+                    </span>
                   ) : null}
+                </header>
+
+                <div className="workspace-grid">
+                  <section aria-label={session ? "当前专注" : "下一步"}>
+                    {session ? (
+                      <TimerView onOpenBlocker={openBlocker} />
+                    ) : (
+                      <NextStepView onOpenBreakdown={openBreakdown} onOpenBlocker={openBlocker} />
+                    )}
+                  </section>
+                  <aside className="space-y-3" aria-label="今日提示">
+                    <div className="card-surface rounded-card border border-line bg-surface p-4">
+                      <div className="section-kicker eyebrow">
+                        <Clock3 size={13} aria-hidden />
+                        给今天一点余地
+                      </div>
+                      <p className="t-caption mt-2 text-ink-2">
+                        {plan
+                          ? `已为今天留出 ${plan.capacityMin} 分钟的空间。做完一小步，也可以停下来。`
+                          : "还没有计划也没关系。今天可以从眼前的一小步开始。"}
+                      </p>
+                      {plan?.items.length ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="mt-3 px-0"
+                          onClick={() => selectTab("plan")}
+                        >
+                          看看今天的安排
+                        </Button>
+                      ) : null}
+                    </div>
+                    <div className="card-surface rounded-card border border-line bg-action-soft p-4">
+                      <div className="section-kicker eyebrow">
+                        <Check size={13} aria-hidden />
+                        轻轻记下就好
+                      </div>
+                      <p className="t-caption mt-2 text-ink-2">做了多少不重要，记下发生过的一件小事，也是一种进展。</p>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="mt-3 px-0"
+                        onClick={() => selectTab("ledger")}
+                      >
+                        <BookOpen size={14} aria-hidden />
+                        回看今日记录
+                      </Button>
+                    </div>
+                  </aside>
                 </div>
-                <div className="rounded-card border border-line bg-action-soft p-4">
-                  <div className="section-kicker eyebrow">
-                    <Check size={13} aria-hidden />
-                    轻轻记下就好
-                  </div>
-                  <p className="t-caption mt-2 text-ink-2">做了多少不重要，记下发生过的一件小事，也是一种进展。</p>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="mt-3 px-0"
-                    onClick={() => selectTab("ledger")}
-                  >
-                    <BookOpen size={14} aria-hidden />
-                    回看今日记录
-                  </Button>
-                </div>
-              </aside>
-            </div>
-          </div>
-        ) : tab === "ledger" ? (
-          <LedgerView />
-        ) : tab === "plan" ? (
-          <PlanView onStarted={() => selectTab("today")} />
-        ) : (
-          <TimeView
-            initialRange={initialTimeRange}
-            onStartFocus={() => selectTab("today")}
-          />
-        )}
+              </div>
+            ) : tab === "ledger" ? (
+              <LedgerView />
+            ) : tab === "plan" ? (
+              <PlanView onStarted={() => selectTab("today")} />
+            ) : (
+              <TimeView
+                initialRange={initialTimeRange}
+                onStartFocus={() => selectTab("today")}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
 
         {embeddedOverlays ? (
           <div className="mt-5 space-y-4">

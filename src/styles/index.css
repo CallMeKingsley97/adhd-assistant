@@ -35,5 +35,8 @@
   --radius-control: var(--radius-md);
   --radius-chip: var(--radius-sm);
   --radius-pill: 999px;
+  --shadow-card: var(--shadow-card);
+  --shadow-card-hover: var(--shadow-card-hover);
+  --shadow-spotlight: var(--shadow-spotlight);
   --shadow-float: var(--shadow-elevation-float);
 }

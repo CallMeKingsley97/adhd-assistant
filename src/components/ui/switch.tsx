@@ -31,7 +31,7 @@ export function Switch({ checked, onCheckedChange, label, id, disabled, classNam
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          "block h-5 w-5 rounded-full bg-surface transition-transform",
+          "block h-5 w-5 rounded-full bg-surface shadow-[0_1px_3px_#261a2a2e,0_1px_1px_#261a2a14] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
           "data-[state=checked]:translate-x-[1.375rem] data-[state=unchecked]:translate-x-0.5",
         )}
       />

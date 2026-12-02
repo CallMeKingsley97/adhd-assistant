@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { PrivacyNotice } from "../../components/privacy-notice";
@@ -19,6 +20,7 @@ import type {
   ThemeMode,
   ToneStyle,
 } from "../../lib/ipc";
+import { SPRING_SNAPPY, SPRING_UI } from "../../lib/motion";
 import { trayCopy } from "../../lib/tray-copy";
 import { useSettingsStore } from "../../store/settings.store";
 import { useUiStore } from "../../store/ui.store";
@@ -175,24 +177,42 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
             ["general", "通用"],
             ["privacy", "隐私与数据"],
           ] as Array<[Tab, string]>
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={tab === value}
-            onClick={() => setTab(value)}
-            className={cn(
-              "min-h-11 rounded-control border-b-2 px-4 t-body-strong transition-colors",
-              tab === value
-                ? "border-ink text-ink"
-                : "border-transparent text-ink-2 hover:text-ink",
-            )}
-          >
-            {label}
-          </button>
-        ))}
+        ).map(([value, label]) => {
+          const active = tab === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(value)}
+              className={cn(
+                "pressable relative min-h-11 rounded-control px-4 t-body-strong transition-colors",
+                active ? "text-ink" : "text-ink-2 hover:text-ink",
+              )}
+            >
+              {label}
+              {active ? (
+                <motion.span
+                  layoutId="settings-tab-indicator"
+                  transition={SPRING_SNAPPY}
+                  aria-hidden
+                  className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-ink"
+                />
+              ) : null}
+            </button>
+          );
+        })}
       </div>
+
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={tab}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={SPRING_UI}
+        >
 
       {tab === "general" ? (
         <div className="mt-5 space-y-4">
@@ -419,6 +439,8 @@ export function SettingsView({ initialTab = "general" }: SettingsViewProps) {
           <PrivacyView />
         </div>
       )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

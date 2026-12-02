@@ -1,4 +1,5 @@
 import { CircleHelp, Pause, Play, Square } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 
 import { RingTimer } from "../../components/ring-timer";
@@ -8,6 +9,7 @@ import { Textarea } from "../../components/ui/input";
 import { FINISH_OPTIONS, LOW_ENERGY_ENOUGH_COPY } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import type { FinishOutcome, Task } from "../../lib/ipc";
+import { SPRING_UI } from "../../lib/motion";
 import { formatEndTime, formatOvertime, formatRemaining, parseTs } from "../../lib/time";
 import { cn } from "../../components/ui/cn";
 import { useSessionStore } from "../../store/session.store";
@@ -152,76 +154,101 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
         {announcement}
       </p>
 
-      {state === "starting" ? (
-        <Button
-          variant="secondary"
-          onClick={() =>
-            void run(async () => {
-              await finish({ kind: "stopped_here" });
-            })
-          }
-          disabled={busy}
-        >
-          取消
-        </Button>
-      ) : null}
-
-      {state === "running" ? (
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button
-            variant="primary"
-            className="min-w-40"
-            disabled={busy}
-            onClick={() => void run(pause)}
+      <AnimatePresence mode="wait" initial={false}>
+        {state === "starting" ? (
+          <motion.div
+            key="starting"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={SPRING_UI}
           >
-            <Pause size={16} aria-hidden />
-            暂停
-          </Button>
-          <Button variant="secondary" disabled={busy} onClick={() => setFinishOpen(true)}>
-            <Square size={14} aria-hidden />
-            提前结束
-          </Button>
-          <Button
-            variant="ghost"
-            disabled={busy || !task}
-            onClick={() => {
-              if (task) onOpenBlocker(task);
-            }}
+            <Button
+              variant="secondary"
+              onClick={() =>
+                void run(async () => {
+                  await finish({ kind: "stopped_here" });
+                })
+              }
+              disabled={busy}
+            >
+              取消
+            </Button>
+          </motion.div>
+        ) : state === "running" ? (
+          <motion.div
+            key="running"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={SPRING_UI}
+            className="flex flex-wrap items-center justify-center gap-2"
           >
-            <CircleHelp size={15} aria-hidden />
-            我卡住了
-          </Button>
-        </div>
-      ) : null}
-
-      {state === "paused" ? (
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button variant="primary" className="min-w-40" disabled={busy} onClick={() => void run(resume)}>
-            <Play size={16} aria-hidden />
-            继续
-          </Button>
-          <Button variant="secondary" disabled={busy} onClick={() => setFinishOpen(true)}>
-            结束这一小步
-          </Button>
-        </div>
-      ) : null}
-
-      {isOvertime ? (
-        <div className="flex flex-col items-center gap-3">
-          <Button variant="primary" className="min-w-48" disabled={busy} onClick={() => setFinishOpen(true)}>
-            结束这一小步
-          </Button>
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" disabled={busy} onClick={() => void run(() => extend(5))}>
-              再 5 分钟
+            <Button
+              variant="primary"
+              className="min-w-40"
+              disabled={busy}
+              onClick={() => void run(pause)}
+            >
+              <Pause size={16} aria-hidden />
+              暂停
             </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => void run(() => extend(10))}>
-              再 10 分钟
+            <Button variant="secondary" disabled={busy} onClick={() => setFinishOpen(true)}>
+              <Square size={14} aria-hidden />
+              提前结束
             </Button>
-          </div>
-          <p className="t-micro text-ink-3">{LOW_ENERGY_ENOUGH_COPY}</p>
-        </div>
-      ) : null}
+            <Button
+              variant="ghost"
+              disabled={busy || !task}
+              onClick={() => {
+                if (task) onOpenBlocker(task);
+              }}
+            >
+              <CircleHelp size={15} aria-hidden />
+              我卡住了
+            </Button>
+          </motion.div>
+        ) : state === "paused" ? (
+          <motion.div
+            key="paused"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={SPRING_UI}
+            className="flex flex-wrap items-center justify-center gap-2"
+          >
+            <Button variant="primary" className="min-w-40" disabled={busy} onClick={() => void run(resume)}>
+              <Play size={16} aria-hidden />
+              继续
+            </Button>
+            <Button variant="secondary" disabled={busy} onClick={() => setFinishOpen(true)}>
+              结束这一小步
+            </Button>
+          </motion.div>
+        ) : isOvertime ? (
+          <motion.div
+            key="overtime"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={SPRING_UI}
+            className="flex flex-col items-center gap-3"
+          >
+            <Button variant="primary" className="min-w-48" disabled={busy} onClick={() => setFinishOpen(true)}>
+              结束这一小步
+            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" disabled={busy} onClick={() => void run(() => extend(5))}>
+                再 5 分钟
+              </Button>
+              <Button variant="secondary" disabled={busy} onClick={() => void run(() => extend(10))}>
+                再 10 分钟
+              </Button>
+            </div>
+            <p className="t-micro text-ink-3">{LOW_ENERGY_ENOUGH_COPY}</p>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       {actionError ? (
         <p role="alert" className="t-caption text-ink">
@@ -241,7 +268,7 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
                   aria-pressed={active}
                   onClick={() => setFinishKind(option.kind)}
                   className={cn(
-                    "flex min-h-14 w-full flex-col items-start justify-center rounded-control border px-4 py-2 text-left transition-colors",
+                    "pressable flex min-h-14 w-full flex-col items-start justify-center rounded-control border px-4 py-2 text-left transition-colors",
                     "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]",
                     active ? "border-ink bg-sunken" : "border-line bg-surface hover:bg-sunken",
                   )}

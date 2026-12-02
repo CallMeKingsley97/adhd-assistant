@@ -47,6 +47,7 @@ export function RingTimer({
         r={radius}
         fill="none"
         stroke="var(--border)"
+        strokeOpacity={0.65}
         strokeWidth={strokeWidth}
       />
       <circle
@@ -60,6 +61,10 @@ export function RingTimer({
         strokeDasharray={circumference}
         strokeDashoffset={offset}
         transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        style={{
+          filter: state === "running" ? "drop-shadow(0 0 8px color-mix(in srgb, var(--time) 28%, transparent))" : undefined,
+          transition: "stroke-dashoffset 1000ms linear, stroke 260ms ease, filter 260ms ease",
+        }}
         className="ring-progress"
       />
     </svg>

@@ -13,21 +13,24 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: "bg-action text-[var(--action-fg)] hover:bg-action-hover",
-  secondary: "border border-line-strong bg-surface text-ink hover:bg-sunken",
-  ghost: "text-ink-2 hover:bg-sunken hover:text-ink",
-  ink: "bg-ink text-canvas hover:bg-ink-2",
-  spotlight: "bg-spotlight-accent text-spotlight-deep hover:bg-spotlight-hover",
+  primary:
+    "bg-action text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_1px_2px_#261a2a1f] hover:bg-action-hover",
+  secondary:
+    "border border-line-strong bg-surface text-ink shadow-[inset_0_1px_0_var(--highlight-top),0_1px_2px_#261a2a0a] hover:bg-sunken",
+  ghost: "text-ink-2 hover:bg-sunken/80 hover:text-ink",
+  ink: "bg-ink text-canvas shadow-[inset_0_1px_0_rgb(255_255_255/0.14)] hover:bg-ink-2",
+  spotlight:
+    "bg-spotlight-accent text-spotlight-deep shadow-[inset_0_1px_0_rgb(255_255_255/0.4),0_2px_8px_#00000024] hover:bg-spotlight-hover",
 };
 
 const SIZES: Record<ButtonSize, string> = {
-  sm: "h-9 px-3 t-caption",
-  md: "h-12 px-5 t-body-strong",
+  sm: "h-9 px-3.5 t-caption",
+  md: "h-11 px-5 t-body-strong",
   icon: "h-9 w-9 p-0",
 };
 
 const BASE =
-  "relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-control font-medium transition-colors " +
+  "pressable relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-control font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 " +
   "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] " +
   "disabled:pointer-events-none disabled:opacity-40";
 

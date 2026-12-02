@@ -1,3 +1,4 @@
+import { MotionConfig } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CrisisCard } from "../components/crisis-card";
@@ -216,13 +217,17 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
     windowKind,
   ]);
 
+  const reduceMotionPref = appearanceOverride?.reduceMotion ?? settings?.reduceMotion ?? "auto";
+  const motionConfigMode =
+    reduceMotionPref === "reduce" ? "always" : reduceMotionPref === "full" ? "never" : "user";
+
   return (
-    <>
+    <MotionConfig reducedMotion={motionConfigMode}>
       {ready ? <ErrorBoundary>{children}</ErrorBoundary> : null}
       {windowKind !== "capture" && windowKind !== "bar" ? <CrisisDialog /> : null}
       {windowKind !== "bar" ? <ConsentDialog /> : null}
       {windowKind === "main" ? <CloseConfirmDialog /> : null}
       <ToastViewport />
-    </>
+    </MotionConfig>
   );
 }

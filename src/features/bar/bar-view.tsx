@@ -87,14 +87,20 @@ export function BarView({ previewState }: BarViewProps) {
       <button
         type="button"
         onClick={() => void openWindow("main")}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
+        className="pressable flex min-w-0 flex-1 items-center gap-2 text-left focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]"
         aria-label="打开主窗口"
       >
         <span
           aria-hidden
           className={cn(
             "h-2 w-2 shrink-0 rounded-full",
-            isRunning ? "bg-time" : isPaused ? "bg-ink-3" : isOvertime ? "bg-overtime" : "bg-ink-3",
+            isRunning
+              ? "animate-pulse bg-time shadow-[0_0_6px_var(--time)]"
+              : isPaused
+                ? "bg-ink-3"
+                : isOvertime
+                  ? "bg-overtime"
+                  : "bg-ink-3",
           )}
         />
         <span className="min-w-0 flex-1 truncate t-caption text-ink">{label}</span>

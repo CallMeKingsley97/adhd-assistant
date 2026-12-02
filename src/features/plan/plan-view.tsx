@@ -1,4 +1,5 @@
 import { CalendarDays, Check, Clock3, Play } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -16,6 +17,7 @@ import {
 } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import type { Bucket, EnergyLevel, PlanItemInput, PlanSuggestion, Task } from "../../lib/ipc";
+import { SPRING_UI } from "../../lib/motion";
 import { localDateString } from "../../lib/time";
 import { usePlanStore } from "../../store/plan.store";
 import { useSessionStore } from "../../store/session.store";
@@ -335,56 +337,64 @@ export function PlanView({ onStarted }: PlanViewProps) {
                       ) : null}
                     </div>
 
-                    {item ? (
-                      <div className="mt-3 grid gap-3 border-t border-action/15 pt-3">
-                        <fieldset className="min-w-0">
-                          <legend className="mb-1.5 t-micro text-ink-2">这件事对今天来说</legend>
-                          <div className="flex flex-wrap gap-1.5">
-                            {BUCKET_ORDER.map((bucket) => (
-                              <button
-                                key={bucket}
-                                type="button"
-                                aria-pressed={item.bucket === bucket}
-                                disabled={busy}
-                                onClick={() => updatePicked(task.id, { bucket })}
-                                title={BUCKET_META[bucket].hint}
-                                className={cn(
-                                  "min-h-9 rounded-control border px-3 t-caption transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
-                                  item.bucket === bucket
-                                    ? "border-action bg-action text-[var(--action-fg)]"
-                                    : "border-line bg-surface text-ink-2 hover:bg-bg-rail",
-                                )}
-                              >
-                                {BUCKET_META[bucket].label}
-                              </button>
-                            ))}
-                          </div>
-                        </fieldset>
-                        <fieldset className="min-w-0">
-                          <legend className="mb-1.5 t-micro text-ink-2">预留时间</legend>
-                          <div className="flex flex-wrap gap-1.5">
-                            {EST_MIN_TIERS.map((tier) => (
-                              <button
-                                key={tier}
-                                type="button"
-                                aria-pressed={item.plannedMin === tier}
-                                aria-label={`「${task.title}」预留 ${tier} 分钟`}
-                                disabled={busy}
-                                onClick={() => updatePicked(task.id, { plannedMin: tier })}
-                                className={cn(
-                                  "num min-h-9 rounded-control border px-3 t-caption transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
-                                  item.plannedMin === tier
-                                    ? "border-action bg-action text-[var(--action-fg)]"
-                                    : "border-line bg-surface text-ink-2 hover:bg-bg-rail",
-                                )}
-                              >
-                                {tier} 分钟
-                              </button>
-                            ))}
-                          </div>
-                        </fieldset>
-                      </div>
-                    ) : null}
+                    <AnimatePresence initial={false}>
+                      {item ? (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={SPRING_UI}
+                          className="mt-3 grid gap-3 overflow-hidden border-t border-action/15 pt-3"
+                        >
+                          <fieldset className="min-w-0">
+                            <legend className="mb-1.5 t-micro text-ink-2">这件事对今天来说</legend>
+                            <div className="flex flex-wrap gap-1.5">
+                              {BUCKET_ORDER.map((bucket) => (
+                                <button
+                                  key={bucket}
+                                  type="button"
+                                  aria-pressed={item.bucket === bucket}
+                                  disabled={busy}
+                                  onClick={() => updatePicked(task.id, { bucket })}
+                                  title={BUCKET_META[bucket].hint}
+                                  className={cn(
+                                    "pressable min-h-9 rounded-control border px-3 t-caption transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
+                                    item.bucket === bucket
+                                      ? "border-action bg-action text-[var(--action-fg)]"
+                                      : "border-line bg-surface text-ink-2 hover:bg-bg-rail",
+                                  )}
+                                >
+                                  {BUCKET_META[bucket].label}
+                                </button>
+                              ))}
+                            </div>
+                          </fieldset>
+                          <fieldset className="min-w-0">
+                            <legend className="mb-1.5 t-micro text-ink-2">预留时间</legend>
+                            <div className="flex flex-wrap gap-1.5">
+                              {EST_MIN_TIERS.map((tier) => (
+                                <button
+                                  key={tier}
+                                  type="button"
+                                  aria-pressed={item.plannedMin === tier}
+                                  aria-label={`「${task.title}」预留 ${tier} 分钟`}
+                                  disabled={busy}
+                                  onClick={() => updatePicked(task.id, { plannedMin: tier })}
+                                  className={cn(
+                                    "pressable num min-h-9 rounded-control border px-3 t-caption transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
+                                    item.plannedMin === tier
+                                      ? "border-action bg-action text-[var(--action-fg)]"
+                                      : "border-line bg-surface text-ink-2 hover:bg-bg-rail",
+                                  )}
+                                >
+                                  {tier} 分钟
+                                </button>
+                              ))}
+                            </div>
+                          </fieldset>
+                        </motion.div>
+                      ) : null}
+                    </AnimatePresence>
                   </li>
                 );
               })}

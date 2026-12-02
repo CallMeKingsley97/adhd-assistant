@@ -1,4 +1,5 @@
 import { ArrowLeft, Play, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 
 import { AiBadge } from "../../components/ai-badge";
@@ -11,6 +12,7 @@ import { BLOCKER_ORDER } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import type { BlockerOption, BlockerType, Intervention, Task } from "../../lib/ipc";
 import { ipc } from "../../lib/ipc";
+import { SPRING_UI } from "../../lib/motion";
 import { useSessionStore } from "../../store/session.store";
 import { useUiStore } from "../../store/ui.store";
 import { cn } from "../../components/ui/cn";
@@ -199,7 +201,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
                     aria-pressed={altIndex === index}
                     onClick={() => setAltIndex(altIndex === index ? null : index)}
                     className={cn(
-                      "h-9 rounded-chip border px-3 t-caption transition-colors",
+                      "pressable h-9 rounded-chip border px-3 t-caption transition-colors",
                       altIndex === index
                         ? "border-ink bg-sunken text-ink"
                         : "border-line bg-surface text-ink-2 hover:bg-sunken",
@@ -236,6 +238,20 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
       </div>
     );
 
+  const animatedBody = (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={stage}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -4 }}
+        transition={SPRING_UI}
+      >
+        {body}
+      </motion.div>
+    </AnimatePresence>
+  );
+
   if (embedded) {
     return (
       <Card className="p-5">
@@ -250,7 +266,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
             <X size={18} aria-hidden />
           </IconButton>
         </div>
-        {body}
+        {animatedBody}
       </Card>
     );
   }
@@ -267,7 +283,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
         description={task.title}
         widthClass="w-[min(94vw,36rem)]"
       >
-        {body}
+        {animatedBody}
       </DialogContent>
     </Dialog>
   );

@@ -25,10 +25,10 @@ export function EnergyPicker({ value, onChange, disabled = false, className }: E
             disabled={disabled}
             onClick={() => onChange(level)}
             className={cn(
-              "flex min-h-[6.5rem] flex-col items-start justify-between gap-2 rounded-card border p-3 text-left transition-colors",
+              "pressable card-surface flex min-h-[6.5rem] flex-col items-start justify-between gap-2 rounded-card border p-3.5 text-left transition-[background-color,border-color,box-shadow,transform]",
               "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]",
               active
-                ? "border-action bg-action-soft"
+                ? "border-action bg-action-soft ring-1 ring-action/25"
                 : "border-line bg-surface hover:bg-sunken",
               disabled && "pointer-events-none opacity-50",
             )}

@@ -1,11 +1,12 @@
 import { Archive, CornerDownLeft, ListTree, PenLine, Play, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { AiBadge } from "../../components/ai-badge";
 import { CrisisCard } from "../../components/crisis-card";
 import { PrivacyNotice } from "../../components/privacy-notice";
 import { Button } from "../../components/ui/button";
-import { Card } from "../../components/ui/card";
+import { FloatingCard } from "../../components/ui/card";
 import { IconButton } from "../../components/ui/icon-button";
 import { Kbd } from "../../components/ui/kbd";
 import {
@@ -17,6 +18,7 @@ import {
 import type { CaptureResult, ParsedTask } from "../../lib/ipc";
 import { ipc } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
+import { SPRING_UI } from "../../lib/motion";
 import {
   CAPTURE_HEIGHT,
   closeCurrentWindow,
@@ -278,111 +280,127 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
 
   return (
     <div className="anim-capture" onKeyDown={handleRootKeyDown}>
-      <Card className="w-full overflow-hidden shadow-float">
-        {stage === "input" ? (
-          <div className="flex h-[62px] items-center gap-3 px-2.5">
-            <label className="flex h-[44px] min-w-0 flex-1 cursor-text items-center gap-2.5 rounded-control px-2 focus-within:bg-canvas focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-focus-ring">
-              <span className="grid size-7 shrink-0 place-items-center rounded-chip bg-action-soft text-action">
-                <PenLine size={15} aria-hidden />
-              </span>
-              <span className="sr-only">记下脑中这件事</span>
-              <input
-                ref={inputRef}
-                value={text}
-                disabled={busy}
-                placeholder={t("capture.placeholder")}
-                className="h-full min-w-0 flex-1 border-0 bg-transparent t-body text-ink caret-action outline-none placeholder:text-ink-3"
-                onChange={(event) => {
-                  setText(event.target.value);
-                  setError(null);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    void submit();
-                  }
-                }}
-              />
-            </label>
-            <PrivacyNotice compact className="hidden shrink-0 min-[470px]:flex" />
-            <IconButton
-              label={text.trim() ? "保存草稿并关闭" : "关闭记一条"}
-              onClick={() => void dismissCapture()}
-              className="h-11 w-10"
+      <FloatingCard className="w-full overflow-hidden">
+        <AnimatePresence mode="wait" initial={false}>
+          {stage === "input" ? (
+            <motion.div
+              key="input"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={SPRING_UI}
+              className="flex h-[62px] items-center gap-3 px-2.5"
             >
-              <X size={17} aria-hidden />
-            </IconButton>
-            <button
-              type="button"
-              disabled={busy || text.trim().length < 2}
-              onClick={() => void submit()}
-              className="inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-control bg-action px-3 t-caption whitespace-nowrap text-[var(--action-fg)] transition-colors enabled:hover:bg-action-hover disabled:bg-sunken disabled:text-ink-3"
-            >
-              <CornerDownLeft size={15} aria-hidden />
-              记下
-            </button>
-          </div>
-        ) : null}
-
-        {stage === "result" && parsed ? (
-          <div className="bg-bg-rail px-3 py-3">
-            <div className="flex items-center gap-2">
-              <p className="t-body-strong min-w-0 truncate text-ink">{parsed.title}</p>
-              <AiBadge mode={parsed.inference} />
-              <span className="num ml-auto shrink-0 t-micro text-ink-3">
-                约 {parsed.nextStep.estMin} 分钟
-              </span>
+              <label className="flex h-[44px] min-w-0 flex-1 cursor-text items-center gap-2.5 rounded-control px-2 transition-colors focus-within:bg-canvas/70 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-focus-ring">
+                <span className="grid size-7 shrink-0 place-items-center rounded-chip bg-action-soft text-action">
+                  <PenLine size={15} aria-hidden />
+                </span>
+                <span className="sr-only">记下脑中这件事</span>
+                <input
+                  ref={inputRef}
+                  value={text}
+                  disabled={busy}
+                  placeholder={t("capture.placeholder")}
+                  className="h-full min-w-0 flex-1 border-0 bg-transparent t-body text-ink caret-action outline-none placeholder:text-ink-3"
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    setError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      void submit();
+                    }
+                  }}
+                />
+              </label>
+              <PrivacyNotice compact className="hidden shrink-0 min-[470px]:flex" />
               <IconButton
-                label="关闭，任务已收进待处理箱"
+                label={text.trim() ? "保存草稿并关闭" : "关闭记一条"}
                 onClick={() => void dismissCapture()}
-                className="h-9 w-9"
+                className="h-11 w-10"
               >
-                <X size={16} aria-hidden />
+                <X size={17} aria-hidden />
               </IconButton>
-            </div>
-            <p className="t-micro mt-0.5 min-w-0 truncate text-ink-2">{parsed.nextStep.action}</p>
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              <Button
-                ref={resultPrimaryRef}
-                variant="primary"
-                className="h-12 px-2"
-                disabled={busy}
-                onClick={() => void startNow()}
+              <button
+                type="button"
+                disabled={busy || text.trim().length < 2}
+                onClick={() => void submit()}
+                className="pressable inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-control bg-action px-3.5 t-caption whitespace-nowrap text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_1px_2px_#261a2a1f] transition-colors enabled:hover:bg-action-hover disabled:bg-sunken disabled:text-ink-3 disabled:shadow-none"
               >
-                <Play size={14} aria-hidden />
-                开始做
-                <Kbd>1</Kbd>
-              </Button>
-              <Button
-                variant="secondary"
-                className="h-12 px-2"
-                disabled={busy}
-                onClick={() => void adjust()}
-              >
-                <ListTree size={14} aria-hidden />
-                改一下
-                <Kbd>2</Kbd>
-              </Button>
-              <Button
-                variant="ghost"
-                className="h-12 px-2"
-                disabled={busy}
-                onClick={() => void keep()}
-              >
-                <Archive size={14} aria-hidden />
-                先收着
-                <Kbd>3</Kbd>
-              </Button>
-            </div>
-          </div>
-        ) : null}
+                <CornerDownLeft size={15} aria-hidden />
+                记下
+              </button>
+            </motion.div>
+          ) : null}
+
+          {stage === "result" && parsed ? (
+            <motion.div
+              key="result"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={SPRING_UI}
+              className="bg-bg-rail/70 px-3.5 py-3"
+            >
+              <div className="flex items-center gap-2">
+                <p className="t-body-strong min-w-0 truncate text-ink">{parsed.title}</p>
+                <AiBadge mode={parsed.inference} />
+                <span className="num ml-auto shrink-0 t-micro text-ink-3">
+                  约 {parsed.nextStep.estMin} 分钟
+                </span>
+                <IconButton
+                  label="关闭，任务已收进待处理箱"
+                  onClick={() => void dismissCapture()}
+                  className="h-9 w-9"
+                >
+                  <X size={16} aria-hidden />
+                </IconButton>
+              </div>
+              <p className="t-micro mt-0.5 min-w-0 truncate text-ink-2">{parsed.nextStep.action}</p>
+              <div className="mt-2.5 grid grid-cols-3 gap-2">
+                <Button
+                  ref={resultPrimaryRef}
+                  variant="primary"
+                  className="h-11 px-2"
+                  disabled={busy}
+                  onClick={() => void startNow()}
+                >
+                  <Play size={14} aria-hidden />
+                  开始做
+                  <Kbd className="border-white/25 bg-white/15 text-[var(--action-fg)]">1</Kbd>
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="h-11 px-2"
+                  disabled={busy}
+                  onClick={() => void adjust()}
+                >
+                  <ListTree size={14} aria-hidden />
+                  改一下
+                  <Kbd>2</Kbd>
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="h-11 px-2"
+                  disabled={busy}
+                  onClick={() => void keep()}
+                >
+                  <Archive size={14} aria-hidden />
+                  先收着
+                  <Kbd>3</Kbd>
+                </Button>
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
 
         {error ? (
           <p role="alert" className="px-3 pb-2 t-caption text-ink">
             {error}
           </p>
         ) : null}
-      </Card>
+      </FloatingCard>
     </div>
   );
 }

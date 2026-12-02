@@ -1,4 +1,5 @@
 import { ArrowRight, CircleHelp, ListTree, Play, RefreshCw, Sparkles } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 
 import { AiBadge } from "../../components/ai-badge";
@@ -7,6 +8,7 @@ import { errorMessage } from "../../lib/errors";
 import type { Task } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
 import { LOW_ENERGY_HINT_COPY } from "../../lib/domain";
+import { SPRING_UI } from "../../lib/motion";
 import { openWindow } from "../../lib/windows";
 import { usePlanStore } from "../../store/plan.store";
 import { useSessionStore } from "../../store/session.store";
@@ -87,47 +89,56 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
 
   return (
     <div className="flex w-full flex-col gap-3">
-      <article className="spotlight spotlight-orbit gap-5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="spotlight-label eyebrow">
-            <Sparkles size={14} aria-hidden />
-            下一步 · 只看眼前
-          </span>
-          {task.inference ? <AiBadge mode={task.inference} /> : null}
-        </div>
-
-        <h2 className="editorial-title text-spotlight-ink">{task.title}</h2>
-
-        {nextStep ? (
-          <div className="spotlight-step">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="eyebrow spotlight-muted">先从这里开始</p>
-              <span className="num t-micro spotlight-label">约 {nextStep.estMin} 分钟</span>
-            </div>
-            <p className="t-h2 mt-2 text-spotlight-ink">{nextStep.action}</p>
-            {nextStep.doneWhen ? (
-              <p className="t-caption mt-2 spotlight-muted">到这里就可以：{nextStep.doneWhen}</p>
-            ) : null}
-          </div>
-        ) : (
-          <p className="t-body spotlight-muted">
-            这件事还没有拆成小步。可以先坐下来两分钟，从哪里开始再慢慢决定。
-          </p>
-        )}
-
-        <Button
-          variant="spotlight"
-          className="h-12 w-full text-base"
-          disabled={busy}
-          aria-label={
-            nextStep ? `开始做「${task.title}」，约 ${nextStep.estMin} 分钟` : `开始做「${task.title}」`
-          }
-          onClick={() => void begin()}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.article
+          key={task.id}
+          initial={{ opacity: 0, y: 8, scale: 0.99 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -6, scale: 0.99 }}
+          transition={SPRING_UI}
+          className="spotlight spotlight-orbit gap-5"
         >
-          <Play size={17} aria-hidden />
-          {busy ? "正在准备…" : "开始做"}
-        </Button>
-      </article>
+          <div className="flex items-center justify-between gap-2">
+            <span className="spotlight-label eyebrow">
+              <Sparkles size={14} aria-hidden />
+              下一步 · 只看眼前
+            </span>
+            {task.inference ? <AiBadge mode={task.inference} /> : null}
+          </div>
+
+          <h2 className="editorial-title text-spotlight-ink">{task.title}</h2>
+
+          {nextStep ? (
+            <div className="spotlight-step">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="eyebrow spotlight-muted">先从这里开始</p>
+                <span className="num t-micro spotlight-label">约 {nextStep.estMin} 分钟</span>
+              </div>
+              <p className="t-h2 mt-2 text-spotlight-ink">{nextStep.action}</p>
+              {nextStep.doneWhen ? (
+                <p className="t-caption mt-2 spotlight-muted">到这里就可以：{nextStep.doneWhen}</p>
+              ) : null}
+            </div>
+          ) : (
+            <p className="t-body spotlight-muted">
+              这件事还没有拆成小步。可以先坐下来两分钟，从哪里开始再慢慢决定。
+            </p>
+          )}
+
+          <Button
+            variant="spotlight"
+            className="h-12 w-full text-base"
+            disabled={busy}
+            aria-label={
+              nextStep ? `开始做「${task.title}」，约 ${nextStep.estMin} 分钟` : `开始做「${task.title}」`
+            }
+            onClick={() => void begin()}
+          >
+            <Play size={17} aria-hidden />
+            {busy ? "正在准备…" : "开始做"}
+          </Button>
+        </motion.article>
+      </AnimatePresence>
 
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <p className="t-caption text-ink-2">
