@@ -280,7 +280,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
 
   return (
     <div className="anim-capture" onKeyDown={handleRootKeyDown}>
-      <FloatingCard className="w-full overflow-hidden">
+      <FloatingCard className="w-full overflow-hidden rounded-[18px] border-border-strong/35">
         <AnimatePresence mode="wait" initial={false}>
           {stage === "input" ? (
             <motion.div
@@ -289,10 +289,10 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={SPRING_UI}
-              className="flex h-[62px] items-center gap-3 px-2.5"
+              className="flex h-[62px] items-center gap-2.5 px-2.5"
             >
-              <label className="flex h-[44px] min-w-0 flex-1 cursor-text items-center gap-2.5 rounded-control px-2 transition-colors focus-within:bg-canvas/70 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-focus-ring">
-                <span className="grid size-7 shrink-0 place-items-center rounded-chip bg-action-soft text-action">
+              <label className="flex h-[46px] min-w-0 flex-1 cursor-text items-center gap-2.5 rounded-[12px] px-2 transition-all focus-within:bg-surface/85 focus-within:shadow-[inset_0_1px_0_var(--highlight-top),0_0_0_1.5px_var(--focus-ring)]">
+                <span className="grid size-8 shrink-0 place-items-center rounded-[10px] border border-action/20 bg-action-soft/85 text-action shadow-[inset_0_1px_0_rgb(255_255_255/0.35)]">
                   <PenLine size={15} aria-hidden />
                 </span>
                 <span className="sr-only">记下脑中这件事</span>
@@ -301,7 +301,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
                   value={text}
                   disabled={busy}
                   placeholder={t("capture.placeholder")}
-                  className="h-full min-w-0 flex-1 border-0 bg-transparent t-body text-ink caret-action outline-none placeholder:text-ink-3"
+                  className="h-full min-w-0 flex-1 border-0 bg-transparent text-[15.5px] font-medium tracking-[-0.01em] text-ink caret-action outline-none placeholder:font-normal placeholder:text-ink-3"
                   onChange={(event) => {
                     setText(event.target.value);
                     setError(null);
@@ -318,17 +318,17 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
               <IconButton
                 label={text.trim() ? "保存草稿并关闭" : "关闭记一条"}
                 onClick={() => void dismissCapture()}
-                className="h-11 w-10"
+                className="h-10 w-10 rounded-full hover:bg-sunken/80"
               >
-                <X size={17} aria-hidden />
+                <X size={16} aria-hidden />
               </IconButton>
               <button
                 type="button"
                 disabled={busy || text.trim().length < 2}
                 onClick={() => void submit()}
-                className="pressable inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-control bg-action px-3.5 t-caption whitespace-nowrap text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_1px_2px_#261a2a1f] transition-colors enabled:hover:bg-action-hover disabled:bg-sunken disabled:text-ink-3 disabled:shadow-none"
+                className="pressable inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[12px] bg-action px-4 t-caption font-medium whitespace-nowrap text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.26),0_2px_6px_#261a2a24] transition-colors enabled:hover:bg-action-hover disabled:bg-sunken disabled:text-ink-3 disabled:shadow-none"
               >
-                <CornerDownLeft size={15} aria-hidden />
+                <CornerDownLeft size={14} aria-hidden />
                 记下
               </button>
             </motion.div>
@@ -341,28 +341,33 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={SPRING_UI}
-              className="bg-bg-rail/70 px-3.5 py-3"
+              className="bg-bg-rail/60 px-3.5 py-2.5"
             >
               <div className="flex items-center gap-2">
                 <p className="t-body-strong min-w-0 truncate text-ink">{parsed.title}</p>
                 <AiBadge mode={parsed.inference} />
-                <span className="num ml-auto shrink-0 t-micro text-ink-3">
+                <span className="num ml-auto shrink-0 rounded-pill bg-time-soft px-2 py-0.5 t-micro font-medium text-time">
                   约 {parsed.nextStep.estMin} 分钟
                 </span>
                 <IconButton
                   label="关闭，任务已收进待处理箱"
                   onClick={() => void dismissCapture()}
-                  className="h-9 w-9"
+                  className="h-8 w-8 rounded-full hover:bg-sunken/80"
                 >
-                  <X size={16} aria-hidden />
+                  <X size={15} aria-hidden />
                 </IconButton>
               </div>
-              <p className="t-micro mt-0.5 min-w-0 truncate text-ink-2">{parsed.nextStep.action}</p>
+              <div className="mt-2 flex items-center gap-2 rounded-[10px] border border-line/85 bg-surface/85 px-2.5 py-1.5 shadow-[inset_0_1px_0_var(--highlight-top)]">
+                <span className="shrink-0 rounded-chip bg-action-soft px-1.5 py-0.5 t-micro font-medium text-action">
+                  下一步
+                </span>
+                <p className="t-caption min-w-0 truncate text-ink-2">{parsed.nextStep.action}</p>
+              </div>
               <div className="mt-2.5 grid grid-cols-3 gap-2">
                 <Button
                   ref={resultPrimaryRef}
                   variant="primary"
-                  className="h-11 px-2"
+                  className="h-10 px-2"
                   disabled={busy}
                   onClick={() => void startNow()}
                 >
@@ -372,7 +377,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
                 </Button>
                 <Button
                   variant="secondary"
-                  className="h-11 px-2"
+                  className="h-10 px-2"
                   disabled={busy}
                   onClick={() => void adjust()}
                 >
@@ -382,7 +387,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
                 </Button>
                 <Button
                   variant="ghost"
-                  className="h-11 px-2"
+                  className="h-10 px-2"
                   disabled={busy}
                   onClick={() => void keep()}
                 >
@@ -396,7 +401,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
         </AnimatePresence>
 
         {error ? (
-          <p role="alert" className="px-3 pb-2 t-caption text-ink">
+          <p role="alert" className="px-3.5 pb-2 t-caption text-ink">
             {error}
           </p>
         ) : null}

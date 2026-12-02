@@ -1,6 +1,9 @@
-import { useId, useState } from "react";
+import { Clock } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useId, useState } from "react";
 
 import type { TimeDay, TimeSession } from "../../lib/ipc";
+import { SPRING_UI } from "../../lib/motion";
 import {
   formatClock,
   formatDurationSec,
@@ -85,19 +88,39 @@ export interface TimeAxisProps {
   activeSessionId?: string | null;
   /** 进行中会话相对快照新增的专注秒数（tick 叠加）。 */
   liveDeltaSec?: number;
+  /** 是否显示当前时刻「现在」参考线（仅今日视图开启）。 */
+  showNowLine?: boolean;
 }
 
 /**
  * 今日竖向 24h 轴：午夜到午夜的一条纸带。
  * 每个色块可 Tab 聚焦，悬停与聚焦共用同一选中态；详情在轴下常驻区。
  */
-export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: TimeAxisProps) {
+export function TimeAxis({
+  day,
+  activeSessionId = null,
+  liveDeltaSec = 0,
+  showNowLine = false,
+}: TimeAxisProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [nowMinutes, setNowMinutes] = useState(() => {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  });
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
   const stripeId = `time-stripe-${uid}`;
   const dotId = `time-dot-${uid}`;
   const delta = Math.max(0, liveDeltaSec);
+
+  useEffect(() => {
+    if (!showNowLine) return undefined;
+    const timer = window.setInterval(() => {
+      const now = new Date();
+      setNowMinutes(now.getHours() * 60 + now.getMinutes());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [showNowLine]);
 
   function fillOf(session: TimeSession): string {
     const kind = textureKindOf(session.taskId);
@@ -116,6 +139,7 @@ export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: Time
   }
 
   const selected = day.sessions.find((session) => session.id === selectedId) ?? null;
+  const nowY = TOP + (Math.min(1_440, Math.max(0, nowMinutes)) / 1_440) * TRACK_H;
 
   return (
     <div>
@@ -133,34 +157,86 @@ export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: Time
             y={TOP}
             width={TRACK_W}
             height={TRACK_H}
-            rx="6"
+            rx="10"
             fill="var(--bg-sunken)"
           />
+          {/* 昼夜环境带：晨光 (6-12)、午后 (12-18)、暮色 (18-22) */}
+          <rect
+            x={TRACK_X}
+            y={TOP + 6 * HOUR_H}
+            width={TRACK_W}
+            height={6 * HOUR_H}
+            fill="var(--bg-surface)"
+            fillOpacity="0.45"
+          />
+          <rect
+            x={TRACK_X}
+            y={TOP + 12 * HOUR_H}
+            width={TRACK_W}
+            height={6 * HOUR_H}
+            fill="var(--time-soft)"
+            fillOpacity="0.32"
+          />
+          <rect
+            x={TRACK_X}
+            y={TOP + 18 * HOUR_H}
+            width={TRACK_W}
+            height={4 * HOUR_H}
+            fill="var(--action-soft)"
+            fillOpacity="0.22"
+          />
+          <rect
+            x={TRACK_X}
+            y={TOP}
+            width={TRACK_W}
+            height={TRACK_H}
+            rx="10"
+            fill="none"
+            stroke="var(--border)"
+            strokeOpacity="0.65"
+            strokeWidth="1"
+          />
+
           {HOURS.map((hour) => {
             const y = TOP + hour * HOUR_H;
+            const isMajor = HOUR_LABELS.includes(hour);
             return (
-              <line
-                key={`tick-${hour}`}
-                x1={TRACK_X - 8}
-                x2={TRACK_X - 2}
-                y1={y}
-                y2={y}
-                stroke="var(--border)"
-                strokeWidth="1"
-              />
+              <g key={`tick-${hour}`}>
+                <line
+                  x1={TRACK_X - (isMajor ? 9 : 5)}
+                  x2={TRACK_X - 2}
+                  y1={y}
+                  y2={y}
+                  stroke={isMajor ? "var(--border-strong)" : "var(--border)"}
+                  strokeOpacity={isMajor ? 0.65 : 0.7}
+                  strokeWidth="1"
+                />
+                {isMajor && hour > 0 && hour < 24 ? (
+                  <line
+                    x1={TRACK_X + 2}
+                    x2={TRACK_X + TRACK_W - 2}
+                    y1={y}
+                    y2={y}
+                    stroke="var(--border)"
+                    strokeOpacity="0.65"
+                    strokeDasharray="2 3"
+                    strokeWidth="1"
+                  />
+                ) : null}
+              </g>
             );
           })}
           {HOUR_LABELS.map((hour) => (
             <text
               key={`label-${hour}`}
-              x={TRACK_X - 14}
-              y={TOP + hour * HOUR_H + 4}
+              x={TRACK_X - 13}
+              y={TOP + hour * HOUR_H + 3.5}
               textAnchor="end"
               fontSize="10"
               fill="var(--ink-tertiary)"
               className="num"
             >
-              {hour}
+              {String(hour).padStart(2, "0")}
             </text>
           ))}
         </g>
@@ -175,9 +251,9 @@ export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: Time
           const bottom = Math.min(TOP + TRACK_H, rawBottom);
           const top = Math.min(startY, bottom);
           const height = Math.max(MIN_BLOCK_H, bottom - top);
-          const showTitle = height >= 34;
+          const showTitle = height >= 32;
           const showDuration = height >= 18;
-          const showBoth = height >= 44;
+          const showBoth = height >= 42;
           const durationSec = effectiveSecOf(session);
           const startLabel = formatTimeOfDay(session.displayStartAt);
           const endLabel = formatClock(new Date(parseTs(endIsoOf(session))));
@@ -202,7 +278,7 @@ export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: Time
                   y={top - 3}
                   width={BLOCK_W + 6}
                   height={height + 6}
-                  rx="4"
+                  rx="8"
                   fill="none"
                   stroke="var(--focus-ring)"
                   strokeWidth="2"
@@ -216,17 +292,31 @@ export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: Time
                   y={top}
                   width={BLOCK_W}
                   height={height}
-                  rx="3"
+                  rx="6"
                   fill={fillOf(session)}
-                  stroke="var(--border)"
+                  stroke={isSelected ? "var(--bg-surface)" : "var(--border)"}
+                  strokeOpacity={isSelected ? 0.9 : 0.65}
                   strokeWidth="1"
                   strokeDasharray={isRunning ? "4 3" : undefined}
                 />
+                {height >= 12 ? (
+                  <line
+                    x1={BLOCK_X + 6}
+                    x2={BLOCK_X + BLOCK_W - 6}
+                    y1={top + 1.2}
+                    y2={top + 1.2}
+                    stroke="#ffffff"
+                    strokeOpacity="0.28"
+                    strokeWidth="1"
+                    strokeLinecap="round"
+                  />
+                ) : null}
                 {showTitle ? (
                   <text
-                    x={BLOCK_X + 8}
-                    y={top + (showBoth ? 14 : height / 2 + 4)}
+                    x={BLOCK_X + 10}
+                    y={top + (showBoth ? 15 : height / 2 + 4)}
                     fontSize="11"
+                    fontWeight="600"
                     fill="var(--bg-surface)"
                   >
                     {truncateTitle(session.taskTitle)}
@@ -234,17 +324,18 @@ export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: Time
                 ) : null}
                 {showBoth ? (
                   <text
-                    x={BLOCK_X + 8}
-                    y={top + 27}
+                    x={BLOCK_X + 10}
+                    y={top + 29}
                     fontSize="10"
                     fill="var(--bg-surface)"
+                    fillOpacity="0.88"
                     className="num"
                   >
                     {formatDurationSec(durationSec)}
                   </text>
                 ) : showDuration ? (
                   <text
-                    x={BLOCK_X + 8}
+                    x={BLOCK_X + 10}
                     y={top + height / 2 + 3.5}
                     fontSize="10"
                     fill="var(--bg-surface)"
@@ -270,10 +361,11 @@ export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: Time
 
               {isRunning ? (
                 <text
-                  x={BLOCK_X + 8}
+                  x={BLOCK_X + 10}
                   y={Math.min(TOP + TRACK_H - 2, bottom + 11)}
                   fontSize="9"
-                  fill="var(--ink-secondary)"
+                  fontWeight="600"
+                  fill="var(--action)"
                 >
                   正在发生
                 </text>
@@ -281,26 +373,72 @@ export function TimeAxis({ day, activeSessionId = null, liveDeltaSec = 0 }: Time
             </g>
           );
         })}
+
+        {showNowLine ? (
+          <g aria-hidden="true">
+            <line
+              x1={TRACK_X}
+              x2={TRACK_X + TRACK_W}
+              y1={nowY}
+              y2={nowY}
+              stroke="var(--action)"
+              strokeWidth="1.5"
+              strokeOpacity="0.85"
+            />
+            <circle cx={TRACK_X} cy={nowY} r="3.5" fill="var(--action)" />
+            <circle
+              cx={TRACK_X}
+              cy={nowY}
+              r="6"
+              fill="var(--action)"
+              fillOpacity="0.2"
+            />
+          </g>
+        ) : null}
       </svg>
 
-      <div
-        aria-live="polite"
-        className="mt-3 min-h-11 border-t border-line px-1 pt-3"
-      >
-        {selected ? (
-          <p className="t-caption text-ink-2">
-            <span className="t-body-strong text-ink">{selected.taskTitle}</span>
-            <span className="num">
-              {" · "}
-              {formatTimeOfDay(selected.displayStartAt)}–
-              {formatClock(new Date(parseTs(endIsoOf(selected))))}
-              {" · 专注 "}
-              {formatDurationSec(effectiveSecOf(selected))}
-            </span>
-          </p>
-        ) : (
-          <p className="t-caption text-ink-3">点一段，看看那段时间。</p>
-        )}
+      <div aria-live="polite" className="mt-3">
+        <AnimatePresence mode="wait" initial={false}>
+          {selected ? (
+            <motion.div
+              key={selected.id}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={SPRING_UI}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-sunken/60 px-3 py-2.5"
+            >
+              <div className="min-w-0">
+                <p className="truncate t-body-strong text-ink">{selected.taskTitle}</p>
+                <p className="num mt-0.5 t-micro text-ink-2">
+                  {formatTimeOfDay(selected.displayStartAt)} –{" "}
+                  {formatClock(new Date(parseTs(endIsoOf(selected))))}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="num inline-flex items-center gap-1 rounded-pill bg-time-soft px-2.5 py-0.5 t-micro font-medium text-time">
+                  <Clock size={11} aria-hidden />
+                  {formatDurationSec(effectiveSecOf(selected))}
+                </span>
+                {selected.state !== "finished" ? (
+                  <span className="rounded-pill bg-action-soft px-2 py-0.5 t-micro font-medium text-action">
+                    进行中
+                  </span>
+                ) : null}
+              </div>
+            </motion.div>
+          ) : (
+            <motion.p
+              key="empty-inspector"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="rounded-md border border-dashed border-line/80 px-3 py-2.5 t-caption text-ink-3"
+            >
+              点选或聚焦任意色块，查看那段时间的细节。
+            </motion.p>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

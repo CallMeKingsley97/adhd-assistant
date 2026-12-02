@@ -1,3 +1,5 @@
+import { Clock, Flame, Layers } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -8,6 +10,7 @@ import { errorMessage } from "../../lib/errors";
 import { EVENTS, useAppEvent } from "../../lib/events";
 import type { SessionTick, TimeDay, TimeOverview, TimeSession } from "../../lib/ipc";
 import { ipc } from "../../lib/ipc";
+import { SPRING_UI } from "../../lib/motion";
 import { dateOffsetString, formatDurationSec, localDateString } from "../../lib/time";
 import { DayMiniAxis } from "./day-mini-axis";
 import { TaskRanking } from "./task-ranking";
@@ -124,22 +127,28 @@ export function TimeView({ initialRange = "today", onStartFocus }: TimeViewProps
   }
 
   return (
-    <div className="workspace-page mx-auto flex w-full max-w-[58rem] flex-col gap-5">
-      <header>
-        <p className="eyebrow text-action">A GENTLE TALLY</p>
-        <h1 className="editorial-title mt-1 text-ink">时间都去哪儿了。</h1>
-        <p className="t-body mt-2 text-ink-2">只记录已经发生的事，没有应该怎样。</p>
+    <div className="workspace-page mx-auto flex w-full max-w-[68rem] flex-col gap-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="eyebrow text-action">A GENTLE TALLY</p>
+          <h1 className="editorial-title mt-1 text-ink">时间都去哪儿了。</h1>
+          <p className="t-body mt-2 text-ink-2">只记录已经发生的事，没有应该怎样。</p>
+        </div>
+
+        <Segmented<RangePreset>
+          label="时间范围"
+          options={RANGE_OPTIONS}
+          value={preset}
+          onChange={setPreset}
+        />
       </header>
 
-      <Segmented<RangePreset>
-        label="时间范围"
-        options={RANGE_OPTIONS}
-        value={preset}
-        onChange={setPreset}
-      />
-
       {loading ? (
-        <p className="t-body py-10 text-center text-ink-2">正在整理这段时间…</p>
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3" aria-busy="true">
+          {[0, 1, 2].map((idx) => (
+            <Card key={idx} className="h-[104px] animate-pulse bg-sunken/50 p-4" />
+          ))}
+        </div>
       ) : error ? (
         <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
           <p role="alert" className="t-caption text-ink">
@@ -263,56 +272,128 @@ function TimeBody({ overview, preset, onNeedReload, onStartFocus }: TimeBodyProp
   }
 
   const todayView = overview.days[0] ?? null;
+  const rangeLabel = isToday ? "今天" : preset === "7d" ? "近 7 天" : "近 30 天";
 
   return (
-    <>
-      <Card className="p-4">
-        {isToday ? (
-          <p className="t-body text-ink">
-            今天有 <span className="num">{sessionCount}</span> 段专注，共{" "}
-            <span className="num">{formatDurationSec(totalWithLive)}</span>。
-            {longestSec > 0 ? (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={SPRING_UI}
+      className="flex flex-col gap-5"
+    >
+      {/* 顶部 Bento 三联指标卡：绝对数值 + 等宽数字，无评分无百分比 */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+        <Card className="relative overflow-hidden p-4 sm:p-5">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -top-10 -right-10 h-28 w-28 rounded-full bg-time-soft/75 blur-2xl"
+          />
+          <div className="relative flex items-center justify-between gap-2">
+            <span className="t-micro text-ink-3">{rangeLabel}累计专注</span>
+            <span className="grid size-7 place-items-center rounded-chip bg-time-soft text-time">
+              <Clock size={14} aria-hidden />
+            </span>
+          </div>
+          <p className="num relative mt-2.5 t-h1 font-semibold text-ink">
+            {formatDurationSec(totalWithLive)}
+          </p>
+          <p className="relative mt-1 flex items-center gap-1.5 t-micro text-ink-2">
+            {liveDeltaSec > 0 ? (
               <>
-                {" "}
-                最长的一段是 <span className="num">{formatDurationSec(longestSec)}</span>。
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-time" aria-hidden />
+                正在累积这一段
               </>
-            ) : null}
+            ) : (
+              "已经留下的时间"
+            )}
           </p>
-        ) : (
-          <p className="t-body text-ink">
-            近 {preset === "7d" ? 7 : 30} 天里，有 <span className="num">{sessionCount}</span>{" "}
-            段专注，共 <span className="num">{formatDurationSec(totalWithLive)}</span>。
-          </p>
-        )}
-      </Card>
+        </Card>
 
-      <Card>
-        {isToday && todayView ? (
-          <div className="p-4">
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="t-micro text-ink-3">专注片段</span>
+            <span className="grid size-7 place-items-center rounded-chip bg-sunken text-ink-2">
+              <Layers size={14} aria-hidden />
+            </span>
+          </div>
+          <p className="num mt-2.5 t-h1 font-semibold text-ink">{sessionCount} 段</p>
+          <p className="mt-1 t-micro text-ink-2">每一次开始都算数</p>
+        </Card>
+
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="t-micro text-ink-3">最长一段</span>
+            <span className="grid size-7 place-items-center rounded-chip bg-action-soft text-action">
+              <Flame size={14} aria-hidden />
+            </span>
+          </div>
+          <p className="num mt-2.5 t-h1 font-semibold text-ink">
+            {longestSec > 0 ? formatDurationSec(longestSec) : "—"}
+          </p>
+          <p className="mt-1 t-micro text-ink-2">自然进入心流的长度</p>
+        </Card>
+      </div>
+
+      {/* 主体双栏画廊：左为时间节律轴，右为任务分布 */}
+      <div
+        className={
+          isToday
+            ? "grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]"
+            : "grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
+        }
+      >
+        <Card className="p-4 sm:p-5">
+          <div className="mb-3 flex items-baseline justify-between gap-2">
+            <h2 className="t-body-strong text-ink">
+              {isToday ? "24 小时时间纸带" : `${rangeLabel}每日节律`}
+            </h2>
+            <span className="t-micro text-ink-3">
+              {isToday ? "午夜至午夜" : "横向 24 小时"}
+            </span>
+          </div>
+
+          {isToday && todayView ? (
             <TimeAxis
               day={todayView}
               activeSessionId={overview.activeSessionId ?? null}
               liveDeltaSec={liveDeltaSec}
+              showNowLine
             />
-          </div>
-        ) : (
-          <div className="divide-y divide-line px-4 py-2">
-            {overview.days.map((day) => (
-              <DayMiniAxis key={day.date} day={day} />
-            ))}
-          </div>
-        )}
-      </Card>
+          ) : (
+            <div>
+              <div
+                aria-hidden="true"
+                className="mb-1.5 flex items-center gap-3 border-b border-line pb-1.5"
+              >
+                <span className="w-14 shrink-0 t-micro text-ink-3">日期</span>
+                <div className="num flex min-w-0 flex-1 justify-between t-micro text-ink-3">
+                  <span>00</span>
+                  <span>06</span>
+                  <span>12</span>
+                  <span>18</span>
+                  <span>24</span>
+                </div>
+                <span className="w-20 shrink-0 text-right t-micro text-ink-3">时长</span>
+              </div>
+              <div className="divide-y divide-line/60">
+                {overview.days.map((day) => (
+                  <DayMiniAxis key={day.date} day={day} />
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
 
-      <Card className="p-4">
-        <TaskRanking
-          totals={overview.taskTotals}
-          title={isToday ? "今天的时间花在哪里" : "这段时间的时间分布"}
-          liveDelta={
-            liveTaskId && liveDeltaSec > 0 ? { taskId: liveTaskId, sec: liveDeltaSec } : null
-          }
-        />
-      </Card>
-    </>
+        <Card className="p-4 sm:p-5">
+          <TaskRanking
+            totals={overview.taskTotals}
+            title={isToday ? "今天的时间花在哪里" : "这段时间的时间分布"}
+            liveDelta={
+              liveTaskId && liveDeltaSec > 0 ? { taskId: liveTaskId, sec: liveDeltaSec } : null
+            }
+          />
+        </Card>
+      </div>
+    </motion.div>
   );
 }

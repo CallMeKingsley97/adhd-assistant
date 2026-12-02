@@ -26,8 +26,19 @@
 | 令牌与样式 | `src/styles/tokens.css`, `base.css`, `index.css`, `workspace.css` | 材质变量（毛玻璃背景、高光内边线、分层阴影）、光学字距、Reduced Transparency 降级、滚动边缘渐隐 |
 | 动效基础 | `src/lib/motion.ts`, `src/app/providers.tsx` | Apple 弹簧预设 (`APPLE_SPRING`)、`MotionConfig` 与设置联动 |
 | UI 原语 | `src/components/ui/*`, `src/components/ring-timer.tsx`, `evidence-card.tsx`, `ai-badge.tsx` | 按压微缩反馈、`Segmented` `layoutId` 滑块、`Dialog` 材质缩放进出、`Switch` 弹性拇指、`Toast` 胶囊弹入、`RingTimer` 呼吸光晕与刻度细节 |
-| 主工作区与视图 | `main-shell.tsx`, `next-step-view.tsx`, `timer-view.tsx`, `plan-view.tsx`, `energy-picker.tsx`, `ledger-view.tsx`, `time-view.tsx`, `settings-view.tsx` | 毛玻璃侧栏与 `layoutId` 激活态、聚光卡景深与光晕、专注舞台层次感、计划/记录/时间页卡片与列表微交互 |
-| 浮窗与流程 | `capture-bar.tsx`, `bar-view.tsx`, `breakdown-panel.tsx`, `blocker-flow.tsx` | Spotlight 级捕获窗、紧凑胶囊悬浮条、流式拆解与卡住救援平滑状态切换 |
+| 主工作区与视图 | `main-shell.tsx`, `next-step-view.tsx`, `timer-view.tsx`, `plan-view.tsx`, `energy-picker.tsx`, `ledger-view.tsx`, `time-view.tsx`, `settings-view.tsx` | 毛玻璃侧栏与 `layoutId` 激活态、聚光卡景深与光晕、专注舞台层次感、时间页 Bento 指标卡与双栏 24h 节律画廊 |
+| 浮窗与流程 | `capture-bar.tsx`, `bar-view.tsx`, `breakdown-panel.tsx`, `blocker-flow.tsx` | Spotlight 级玻璃命令面板、Dynamic Island 质感迷你悬浮条、流式拆解与卡住救援平滑状态切换 |
+
+## 2.1 二期重点深化：时间页面与悬浮窗
+
+1. **时间页面 (`src/features/time/`)**：
+   - **Bento 指标概览条**：将单行文字概览升级为 3 栏 Bento 数据卡（专注总时长、专注段数、最长连续），保留 `tabular-nums` 等宽数字与无评分、无百分比的低刺激原则。
+   - **桌面端双栏布局**：今日视图左侧展示 24h 纵轴纸带，右侧并排展示「时间分布」；7 天 / 30 天视图左侧展示带 `00/06/12/18/24` 标尺的迷你时间带画廊，右侧并排展示时间分布。
+   - **24h 时间轴 (`TimeAxis`)**：增加昼夜时段环境带（晨/昼/暮/夜）、整点精细刻度、今日实时「现在」参考线，以及带 `AnimatePresence` 过渡的结构化详情检查卡；完整保留 `SessionPatternDefs` 色弱纹理。
+   - **柔和分布 (`TaskRanking`)**：升级为带柔和渐变与高光边线的胶囊进度条，保留「以最长任务为满格、不出现名次与百分比」约束。
+2. **悬浮窗 (`BarView` & `CaptureBar`)**：
+   - **迷你悬浮条 (`BarView`)**：保持 `320×44` 尺寸与拖拽区不变；有专注会话时切换为深梅紫聚光胶囊（Dynamic Island / Live Activity 质感），配备呼吸状态环、等宽倒计时徽章与玻璃微按钮；空闲态保持暖调毛玻璃与清晰快捷入口。
+   - **快速捕获窗 (`CaptureBar`)**：保持 `64px / 176px / 340px` 三态窗口高度约束；升级为 macOS Spotlight 级多层玻璃命令栏，输入态强化聚焦光晕与高光按钮，结果态增加「下一步」高光微卡与 `1/2/3` 快捷键帽动作坞。
 
 ## 3. 验证标准
 - `pnpm build` (`tsc --noEmit && vite build`) 零错误通过。
