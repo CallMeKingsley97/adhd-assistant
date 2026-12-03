@@ -7,6 +7,7 @@ import { EMPTY_DAY_COPY } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import type { DayReview, EvidenceEvent } from "../../lib/ipc";
 import { ipc } from "../../lib/ipc";
+import { useTasksStore } from "../../store/tasks.store";
 import {
   dateOffsetString,
   formatDayLabel,
@@ -18,6 +19,7 @@ import { DayReviewCard } from "./day-review";
 
 /** 账本：最近 7 天，按时间倒序（今天在最上面），每天最多三行记录；不显示比率/连续天数。 */
 export function LedgerView() {
+  const tasks = useTasksStore((state) => state.tasks);
   const [events, setEvents] = useState<EvidenceEvent[]>([]);
   const [review, setReview] = useState<DayReview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -54,6 +56,10 @@ export function LedgerView() {
   }
 
   const today = localDateString();
+  const taskTitleOf = (taskId?: string | null): string | null =>
+    taskId ? tasks.find((task) => task.id === taskId)?.title ?? null : null;
+  const taskStatusOf = (taskId?: string | null) =>
+    taskId ? tasks.find((task) => task.id === taskId)?.status ?? null : null;
   // 倒序：今天 → 6 天前；每天的记录本身也由后端按 occurred_at DESC 返回。
   const days = Array.from({ length: 7 }, (_, index) => dateOffsetString(-index));
 
@@ -90,7 +96,13 @@ export function LedgerView() {
             <div className="px-4 py-1">
               {dayEvents.length > 0 ? (
                 dayEvents.map((event) => (
-                  <EvidenceCard key={event.id} event={event} variant="row" />
+                  <EvidenceCard
+                    key={event.id}
+                    event={event}
+                    taskTitle={taskTitleOf(event.taskId)}
+                    taskStatus={taskStatusOf(event.taskId)}
+                    variant="row"
+                  />
                 ))
               ) : (
                 <p className="t-caption py-2 text-ink-3">

@@ -123,7 +123,7 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
       showToast(
         status.configured
           ? "模型配置暂时不可用，去设置里检查一下。"
-          : "先添加一个模型。",
+          : "还没有设置可用的大模型，先去设置里添加并启用一个模型。",
       );
       void openWindow("settings");
       return;

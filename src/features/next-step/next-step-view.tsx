@@ -1,4 +1,4 @@
-import { ArrowRight, CircleHelp, ListTree, Play, RefreshCw, Sparkles } from "lucide-react";
+import { Archive, ArrowRight, CircleHelp, ListTree, Play, RefreshCw, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -6,6 +6,7 @@ import { AiBadge } from "../../components/ai-badge";
 import { Button } from "../../components/ui/button";
 import { errorMessage } from "../../lib/errors";
 import type { Task } from "../../lib/ipc";
+import { ipc } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
 import { LOW_ENERGY_HINT_COPY } from "../../lib/domain";
 import { SPRING_UI } from "../../lib/motion";
@@ -26,11 +27,16 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
   const loading = useTasksStore((state) => state.loading);
   const plan = usePlanStore((state) => state.plan);
   const start = useSessionStore((state) => state.start);
+  const updateTask = useTasksStore((state) => state.upsert);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
 
   const candidates = useMemo(
     () => tasks.filter((task) => task.status === "ready" || task.status === "scheduled"),
+    [tasks],
+  );
+  const capturedTasks = useMemo(
+    () => tasks.filter((task) => task.status === "captured"),
     [tasks],
   );
 
@@ -46,25 +52,28 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
 
   if (!task) {
     return (
-      <div className="spotlight spotlight-orbit min-h-[24rem] items-start justify-center">
+      <div className="flex w-full flex-col gap-4">
+        <div className="spotlight spotlight-orbit min-h-[24rem] items-start justify-center">
           <span className="spotlight-label eyebrow">
             <Sparkles size={14} aria-hidden />
             这里留给你
           </span>
-        <h2 className="editorial-title mt-5 max-w-xl text-spotlight-ink">
-          空一点，也是一种很好的开始。
-        </h2>
-        <p className="spotlight-muted t-body mt-3 max-w-md">
-          没有待办需要追赶。愿意的话，记下一件此刻放在心上的事。
-        </p>
-        <Button
-          variant="spotlight"
-          className="mt-7 h-12 px-5"
-          onClick={() => void openWindow("capture")}
-        >
-          记下一件事
-          <ArrowRight size={16} aria-hidden />
-        </Button>
+          <h2 className="editorial-title mt-5 max-w-xl text-spotlight-ink">
+            空一点，也是一种很好的开始。
+          </h2>
+          <p className="spotlight-muted t-body mt-3 max-w-md">
+            没有待办需要追赶。愿意的话，记下一件此刻放在心上的事。
+          </p>
+          <Button
+            variant="spotlight"
+            className="mt-7 h-12 px-5"
+            onClick={() => void openWindow("capture")}
+          >
+            记下一件事
+            <ArrowRight size={16} aria-hidden />
+          </Button>
+        </div>
+        <CapturedTaskShelf tasks={capturedTasks} onRestore={updateTask} />
       </div>
     );
   }
@@ -164,6 +173,61 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
           </Button>
         </div>
       </div>
+      <CapturedTaskShelf tasks={capturedTasks} onRestore={updateTask} />
     </div>
+  );
+}
+
+function CapturedTaskShelf({
+  tasks,
+  onRestore,
+}: {
+  tasks: Task[];
+  onRestore: (task: Task) => void;
+}) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  if (tasks.length === 0) return null;
+
+  async function restore(task: Task): Promise<void> {
+    if (busyId) return;
+    setBusyId(task.id);
+    try {
+      const next = await ipc.taskUpdate(task.id, { status: "ready" });
+      // task_update 的契约返回任务本体，不附带步骤；保留暂存任务已有的步骤，
+      // 这样取回后“下一步”卡片可以立即恢复，不必等事件刷新。
+      onRestore({ ...task, ...next, steps: task.steps });
+      useUiStore.getState().showToast("已放回下一步列表。");
+    } catch (caught) {
+      useUiStore.getState().showToast(errorMessage(caught));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <section className="rounded-card border border-line bg-surface p-4" aria-label="暂存的事情">
+      <div className="flex items-center gap-2">
+        <Archive size={15} aria-hidden className="text-ink-2" />
+        <h3 className="t-body-strong text-ink">先收着的事情</h3>
+        <span className="num t-micro text-ink-3">{tasks.length} 件</span>
+      </div>
+      <p className="t-micro mt-1 text-ink-3">它们还在这里，等你准备好再拿出来。</p>
+      <div className="mt-3 divide-y divide-line/70">
+        {tasks.slice(0, 6).map((task) => (
+          <div key={task.id} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
+            <p className="min-w-0 flex-1 truncate t-caption text-ink">{task.title}</p>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busyId !== null}
+              onClick={() => void restore(task)}
+            >
+              {busyId === task.id ? "取回中…" : "拿出来"}
+            </Button>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

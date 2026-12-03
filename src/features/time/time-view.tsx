@@ -61,7 +61,7 @@ export interface TimeViewProps {
 }
 
 /**
- * 时间页签：范围切换 + 概览 + (今日 24h 竖轴 | 区间迷你带) + 柔和排行。
+ * 时间页签：范围切换 + 概览 + (今日 24h 横向纸带 | 区间迷你带) + 柔和排行。
  * 数据只在切换范围、手动重试、或 tick 判定「该重拉了」时取一次。
  */
 export function TimeView({ initialRange = "today", onStartFocus }: TimeViewProps) {
@@ -348,7 +348,7 @@ function TimeBody({ overview, preset, onNeedReload, onStartFocus }: TimeBodyProp
               {isToday ? "24 小时时间纸带" : `${rangeLabel}每日节律`}
             </h2>
             <span className="t-micro text-ink-3">
-              {isToday ? "午夜至午夜" : "横向 24 小时"}
+              {isToday ? "午夜至午夜 · 横向" : "横向 24 小时"}
             </span>
           </div>
 

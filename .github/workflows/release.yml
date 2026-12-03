@@ -72,7 +72,7 @@ jobs:
           tagName: v__VERSION__
           releaseName: "ADHD Focus Rescue v__VERSION__"
           releaseBody: |
-            This release introduces a redesigned workspace focused on the next actionable step. Capture and unfinished task overlays now close automatically when you switch pages.
+            This release adds a recoverable task shelf, clearer session outcome history, an AI setup check before opening planning chat, and a horizontal 24-hour timeline.
 
             **Downloads**
             - macOS: `.dmg` for Apple Silicon only. Unsigned and not notarized; see the README for the security warning.
@@ -80,7 +80,7 @@ jobs:
 
             **Privacy and AI**
             - Data stays on your device in SQLite and the system keychain.
-            - AI enhancement is optional and disabled by default. Configure it with `ADHD_LLM_BASE_URL`, `ADHD_LLM_MODEL`, and `ADHD_LLM_API_KEY`.
+            - AI enhancement is optional. Configure your own model in Settings; environment configuration with `ADHD_LLM_BASE_URL`, `ADHD_LLM_MODEL`, and `ADHD_LLM_API_KEY` is also supported.
             - No streaks, failure states, or completion rates—only a record of what you actually did.
           releaseDraft: false
           prerelease: false
