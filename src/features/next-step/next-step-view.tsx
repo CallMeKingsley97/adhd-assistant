@@ -1,3 +1,4 @@
+import { useDataGuard } from "../../store/data.store";
 import { Archive, ArrowRight, CircleHelp, ListTree, Play, RefreshCw, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
@@ -23,6 +24,7 @@ export interface NextStepViewProps {
 
 /** 下一件：一张大任务卡，一个主按钮，三个次要入口。 */
 export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewProps) {
+  const isCurrent = useDataGuard();
   const tasks = useTasksStore((state) => state.tasks);
   const loading = useTasksStore((state) => state.loading);
   const plan = usePlanStore((state) => state.plan);
@@ -85,14 +87,15 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
   const lowEnergy = plan?.energy === "e1" || plan?.energy === "e2";
 
   async function begin(): Promise<void> {
-    if (!task || busy) return;
+    if (!isCurrent() || !task || busy) return;
     setBusy(true);
     try {
       await start(task.id, stepIndex, Math.max(1, nextStep?.estMin ?? task.estMin ?? 10));
     } catch (caught) {
+      if (!isCurrent()) return;
       useUiStore.getState().showToast(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 
@@ -185,23 +188,26 @@ function CapturedTaskShelf({
   tasks: Task[];
   onRestore: (task: Task) => void;
 }) {
+  const isCurrent = useDataGuard();
   const [busyId, setBusyId] = useState<string | null>(null);
 
   if (tasks.length === 0) return null;
 
   async function restore(task: Task): Promise<void> {
-    if (busyId) return;
+    if (!isCurrent() || busyId) return;
     setBusyId(task.id);
     try {
       const next = await ipc.taskUpdate(task.id, { status: "ready" });
+      if (!isCurrent()) return;
       // task_update 的契约返回任务本体，不附带步骤；保留暂存任务已有的步骤，
       // 这样取回后“下一步”卡片可以立即恢复，不必等事件刷新。
       onRestore({ ...task, ...next, steps: task.steps });
       useUiStore.getState().showToast("已放回下一步列表。");
     } catch (caught) {
+      if (!isCurrent()) return;
       useUiStore.getState().showToast(errorMessage(caught));
     } finally {
-      setBusyId(null);
+      if (isCurrent()) setBusyId(null);
     }
   }
 

@@ -11,6 +11,8 @@
  *   - `invoke` 的 wire 命令名（snake_case）与参数键（camelCase）
  */
 import { getTransport } from "./transport";
+import { assertDataGeneration } from "./errors";
+import { dataGeneration } from "../store/data.store";
 
 export type TaskId = string;
 export type SessionId = string;
@@ -219,6 +221,9 @@ export interface SessionTick {
   hasSession?: boolean;
   /** 会话 id；无会话时缺省。悬浮条靠它调用 session_* 命令。 */
   sessionId?: SessionId | null;
+  /** 当前段权威计划秒与单调累计秒；兼容旧后端时可缺省。 */
+  plannedSec?: number;
+  actualSec?: number;
   remainingSec: number;
   overtimeSec: number;
   state: SessionState;
@@ -727,8 +732,18 @@ export const IPC_COMMAND_NAMES = [
 
 export type IpcCommandName = (typeof IPC_COMMAND_NAMES)[number];
 
-function call<T>(command: IpcCommandName, args?: Record<string, unknown>): Promise<T> {
-  return getTransport().invoke<T>(command, args);
+async function call<T>(command: IpcCommandName, args?: Record<string, unknown>): Promise<T> {
+  const generation = dataGeneration();
+  // 清库事件先于删除命令回包；该命令本身必须仍能报告删除成功。
+  if (command === "privacy_delete_all") return getTransport().invoke<T>(command, args);
+  try {
+    const result = await getTransport().invoke<T>(command, args);
+    assertDataGeneration(generation);
+    return result;
+  } catch (caught) {
+    assertDataGeneration(generation);
+    throw caught;
+  }
 }
 
 export const ipc = {
@@ -754,8 +769,8 @@ export const ipc = {
   breakdownCancel: (requestId: string) => call<void>("breakdown_cancel", { requestId }),
 
   // session.*
-  sessionStart: (taskId: TaskId, stepIndex: number, plannedMin: number) =>
-    call<Session>("session_start", { taskId, stepIndex, plannedMin }),
+  sessionStart: (taskId: TaskId, stepIndex: number, plannedMin: number, expectedActiveId?: SessionId | null) =>
+    call<Session>("session_start", { taskId, stepIndex, plannedMin, expectedActiveId }),
   sessionPause: (id: SessionId) => call<Session>("session_pause", { id }),
   sessionResume: (id: SessionId) => call<Session>("session_resume", { id }),
   sessionFinish: (id: SessionId, outcome: FinishOutcome) =>

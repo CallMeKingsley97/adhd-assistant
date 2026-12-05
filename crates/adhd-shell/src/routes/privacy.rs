@@ -73,6 +73,9 @@ pub async fn delete_all(ctx: &AppContext, confirm: DeleteConfirm) -> Result<(), 
         Ok(())
     })?;
 
+    // 同意记录已经删除，即使后续压缩失败，旧请求也不能继续联网。
+    ctx.invalidate_ai_requests();
+
     // VACUUM 不能在事务内执行，必须单独走写线程。
     ctx.db.exec(|conn| {
         conn.execute_batch("VACUUM; PRAGMA optimize;")
@@ -83,10 +86,11 @@ pub async fn delete_all(ctx: &AppContext, confirm: DeleteConfirm) -> Result<(), 
     let defaults = adhd_domain::settings::AppSettings::default();
     ctx.settings.replace(defaults);
 
-    // 内存里的当日用量也必须归零：`ai_usage` 已删，额度不能还停在旧数字上。
-    if let Some(ai) = ctx.ai_now() {
-        ai.reset_usage();
-    }
+    // 清空全部数据也必须撤掉当前进程持有的 Provider。不能调用
+    // `rebuild_ai()`：启动时的环境变量兜底可能在空数据库上重新装配旧来源。
+    // 旧 runtime 的额度不清零：排队请求失效后仍需退回预占额度；
+    // 清零再退款会下溢。下次重新配置从已清空的 ai_usage 读取新额度。
+    ctx.set_ai(None);
 
     ctx.bus.emit_topic(
         crate::events::topic::SETTINGS_CHANGED,
@@ -98,8 +102,9 @@ pub async fn delete_all(ctx: &AppContext, confirm: DeleteConfirm) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::fixture;
+    use crate::test_support::{fixture, FakeChatRuntime};
     use adhd_domain::task::{CaptureSource, TaskStatus};
+    use std::sync::Arc;
 
     fn seed(ctx: &AppContext) {
         let crypto = ctx.crypto.clone();
@@ -161,6 +166,29 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn correct_token_clears_ai_runtime() {
+        let f = fixture();
+        f.ctx.set_ai(Some(Arc::new(FakeChatRuntime::default())));
+        assert!(f.ctx.ai_now().is_some(), "测试前应注入隔离 runtime");
+        let epoch = f.ctx.ai_authorization_epoch();
+
+        delete_all(&f.ctx, confirm(expected_token())).await.unwrap();
+
+        assert!(
+            f.ctx.ai_now().is_none(),
+            "删除全部数据后不得继续持有已删除的 Provider"
+        );
+        assert!(f.ctx.ai_authorization_epoch() > epoch);
+        crate::routes::settings::set_consent(
+            &f.ctx,
+            adhd_domain::settings::ConsentId::CloudLlm,
+            crate::consent_gate::CONSENT_COPY_VERSION.into(),
+            true,
+        ).await.unwrap();
+        assert!(f.ctx.ai_now().is_none(), "重新同意不能恢复已删除的 runtime");
     }
 
     #[test]

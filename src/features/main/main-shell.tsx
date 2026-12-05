@@ -1,3 +1,4 @@
+import { useDataGuard } from "../../store/data.store";
 import { BookOpen, CalendarDays, Check, Clock3, Leaf, PenLine, Settings, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -49,6 +50,7 @@ export function MainShell({
   initialTimeRange = "today",
   embeddedOverlays = false,
 }: MainShellProps) {
+  const isCurrent = useDataGuard();
   const [tab, setTab] = useState<Tab>(initialTab);
   const [breakdownTask, setBreakdownTask] = useState<Task | null>(null);
   const [blockerTask, setBlockerTask] = useState<Task | null>(null);
@@ -60,16 +62,16 @@ export function MainShell({
   const demoApplied = useRef(false);
 
   useEffect(() => {
-    if (!initialOverlay || initialApplied.current) return;
+    if (!isCurrent() || !initialOverlay || initialApplied.current) return;
     const first = tasks.find((task) => task.status === "ready" || task.status === "scheduled");
     if (!first) return;
     initialApplied.current = true;
     if (initialOverlay === "breakdown") setBreakdownTask(first);
     else setBlockerTask(first);
-  }, [initialOverlay, tasks]);
+  }, [initialOverlay, tasks, isCurrent]);
 
   useEffect(() => {
-    if (demoApplied.current || tasks.length === 0) return;
+    if (!isCurrent() || demoApplied.current || tasks.length === 0) return;
     const params = new URLSearchParams(window.location.search);
     const demoStart = params.get("demoStart");
     const demoBreakdown = params.get("demoBreakdown");
@@ -83,37 +85,43 @@ export function MainShell({
     if (demoStart) {
       const minutes = Math.max(1, Number(demoStart) || 10);
       void sessionStart(first.id, 0, minutes)
-        .then(() => setTab("today"))
-        .catch((caught) => useUiStore.getState().showToast(errorMessage(caught)));
+        .then(() => { if (isCurrent()) setTab("today"); })
+        .catch((caught) => { if (isCurrent()) useUiStore.getState().showToast(errorMessage(caught)); });
     }
     if (demoBreakdown) {
       setBreakdownTask(first);
       setTab("today");
     }
-  }, [tasks, sessionStart]);
+  }, [tasks, sessionStart, isCurrent]);
 
   // 捕获窗点「改一下」：按后端广播的 taskId 精确打开那一条的拆解面板。
-  // 事件可能先于任务列表到达（主窗刚被唤起），所以没找到就等下一次 tasks 更新。
+  // 事件可能引用列表以外的旧任务，按 ID 补齐后打开。
   const pendingBreakdownId = useRef<string | null>(null);
   useAppEvent(EVENTS.breakdownRequested, ({ taskId }) => {
+    if (!isCurrent()) return;
     const target = useTasksStore.getState().tasks.find((task) => task.id === taskId);
+    pendingBreakdownId.current = taskId;
+    void useTasksStore.getState().ensureByIds([taskId]).catch((caught) => {
+      if (!isCurrent() || pendingBreakdownId.current !== taskId) return;
+      pendingBreakdownId.current = null;
+      useUiStore.getState().showToast(errorMessage(caught));
+    });
     if (target) {
+      pendingBreakdownId.current = null;
       setBreakdownTask(target);
       setTab("today");
       return;
     }
-    pendingBreakdownId.current = taskId;
-    void useTasksStore.getState().refresh();
   });
   useEffect(() => {
     const pending = pendingBreakdownId.current;
-    if (!pending) return;
+    if (!isCurrent() || !pending) return;
     const target = tasks.find((task) => task.id === pending);
     if (!target) return;
     pendingBreakdownId.current = null;
     setBreakdownTask(target);
     setTab("today");
-  }, [tasks]);
+  }, [tasks, isCurrent]);
 
   function openBreakdown(task: Task): void {
     setBreakdownTask(task);
@@ -124,6 +132,7 @@ export function MainShell({
   }
 
   function selectTab(nextTab: Tab): void {
+    pendingBreakdownId.current = null;
     setTab(nextTab);
     void hideWindow("capture");
     setBreakdownTask(null);
@@ -172,6 +181,15 @@ export function MainShell({
 
   return (
     <div className="workspace bg-canvas text-ink">
+      <header className="workspace-titlebar" aria-label="窗口标题栏">
+        <div className="workspace-titlebar-controls" data-tauri-drag-region aria-hidden />
+        <div className="workspace-titlebar-content" data-tauri-drag-region>
+          <span className="workspace-titlebar-label">工作区</span>
+          <span className="workspace-titlebar-divider" aria-hidden>/</span>
+          <span>{TABS.find((item) => item.value === tab)?.label}</span>
+          <span className="workspace-titlebar-note" aria-hidden>一步就好</span>
+        </div>
+      </header>
       <aside className="workspace-rail" aria-label="工作区侧边栏">
         <div className="flex items-center gap-2.5 px-1">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-spotlight text-spotlight-accent shadow-[inset_0_1px_0_var(--highlight-spotlight),0_2px_8px_#261a2a24]">

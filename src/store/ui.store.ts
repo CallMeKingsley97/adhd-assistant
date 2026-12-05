@@ -24,6 +24,8 @@ interface UiState {
   closeConsent: () => void;
   openCrisis: () => void;
   closeCrisis: () => void;
+  clear: () => void;
+  reset: () => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -33,6 +35,7 @@ export const useUiStore = create<UiState>((set) => ({
   crisisOpen: false,
 
   showToast(text) {
+    if (!text.trim()) return;
     set((current) => ({ toast: { id: current.toastSeq + 1, text }, toastSeq: current.toastSeq + 1 }));
   },
 
@@ -54,5 +57,14 @@ export const useUiStore = create<UiState>((set) => ({
 
   closeCrisis() {
     set({ crisisOpen: false });
+  },
+
+  clear() {
+    set({ toast: null, consentPrompt: null, crisisOpen: false });
+  },
+
+  reset() {
+    // 清库直接丢弃回调，不触发携带旧业务上下文的 onDecided。
+    set({ toast: null, consentPrompt: null, crisisOpen: false });
   },
 }));

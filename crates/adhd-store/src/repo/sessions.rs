@@ -2,7 +2,7 @@
 //!
 //! `finish` 是产品里最关键的写路径（技术方案 3.3.2、execution-plan PT-02 #6）：
 //! 一次事务内写 `sessions`（状态置 finished + 结束原因 + 实际时长）、
-//! 追加一条 `evidence`（证据账本正向事件）、刷新 `tasks.updated_at`。
+//! 正常结束追加一条 `evidence`（正向事件）、同步步骤完成与任务状态；启动缓冲取消不入账。
 //! 事务内**禁止**任何网络/AI 调用；超时预算 5s（由 `DbClient` 保证）。
 //! 任一步失败必须整体回滚，不允许出现「会话已结束但账本没记」的半写状态。
 
@@ -27,6 +27,8 @@ const COLUMNS: &str = "id, task_id, step_id, planned_sec, started_at, ended_at, 
 pub struct SessionRow {
     pub session: Session,
     pub task_title: String,
+    /// 独立暂停锚，仅供时间页聚合，不扩张 Session 的 IPC 契约。
+    pub paused_at: Option<Timestamp>,
 }
 
 fn row_to_session(row: &rusqlite::Row<'_>) -> Result<Session, StoreError> {
@@ -139,7 +141,7 @@ pub fn list_for_time(
     // 显式字段列表（禁 SELECT *）；sessions 字段全部以 s. 限定，避免与 tasks 的 id/title 歧义。
     let sql = "SELECT s.id, s.task_id, s.step_id, s.planned_sec, s.started_at, s.ended_at, \
                       s.actual_sec, s.state, s.ended_reason, s.continue_of, s.created_at, s.updated_at, \
-                      t.title \
+                      t.title, s.paused_at \
                FROM sessions s \
                JOIN tasks t ON t.id = s.task_id \
                WHERE s.state <> 'finished' \
@@ -153,6 +155,7 @@ pub fn list_for_time(
             Ok(SessionRow {
                 session: row_to_session(row)?,
                 task_title: row.get::<_, String>(12)?,
+                paused_at: opt_ts(row, 13)?,
             })
         },
     )?;
@@ -212,8 +215,8 @@ pub fn start_in_tx(tx: &rusqlite::Transaction<'_>, new: &NewSession, now: Timest
     tx.execute(
         "INSERT INTO sessions (
             id, task_id, step_id, planned_sec, started_at, actual_sec, state,
-            continue_of, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, 0, 'starting', ?6, ?7, ?7)",
+            continue_of, created_at, updated_at, checkpoint_sec, checkpoint_at, checkpoint_started_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, 0, 'starting', ?6, ?7, ?7, 0, ?5, ?5)",
         params![
             new.id.to_string(),
             new.task_id.to_string(),
@@ -232,6 +235,42 @@ pub fn start_in_tx(tx: &rusqlite::Transaction<'_>, new: &NewSession, now: Timest
     get(tx, new.id)
 }
 
+/// 卡点切段：预期 ID 必须匹配事务内活动段，旧段收尾与新段插入共同提交。
+/// None 保留普通 start 的冲突语义；调用方只在提交成功后替换进程内计时锚。
+pub fn start_with_expected_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    new: &NewSession,
+    expected_active_id: Option<SessionId>,
+    actual_sec: u32,
+    crypto: &crate::crypto::Crypto,
+    now: Timestamp,
+) -> Result<(Session, Option<TaskId>), StoreError> {
+    let Some(expected) = expected_active_id else {
+        return start_in_tx(tx, new, now).map(|session| (session, None));
+    };
+    let old = active(tx)?.filter(|session| session.id == expected)
+        .ok_or_else(|| StoreError::Conflict("active session changed; refresh before switching".into()))?;
+    new.validate()?;
+    let target = super::tasks::get(tx, new.task_id)?;
+    if matches!(target.status, TaskStatus::Done | TaskStatus::Archived) {
+        return Err(StoreError::Conflict("task is already finished or archived".into()));
+    }
+    finish_in_tx(tx, &FinishSession {
+        session_id: old.id,
+        reason: EndReason::Switch,
+        actual_sec,
+        evidence_id: EvidenceId::new(),
+        evidence_kind: Some(EvidenceKind::PartialProgress),
+        note: None,
+    }, crypto, now)?;
+    let next = NewSession {
+        id: new.id, task_id: new.task_id, step_id: new.step_id,
+        planned_sec: new.planned_sec, started_at: new.started_at,
+        continue_of: Some(old.id),
+    };
+    start_in_tx(tx, &next, now).map(|session| (session, Some(old.task_id)))
+}
+
 /// 应用一次会话事件（pause / resume / time_up 等）。
 ///
 /// 时长语义：
@@ -248,9 +287,12 @@ pub fn apply_event_in_tx(
 ) -> Result<Session, StoreError> {
     let mut session = get(tx, id)?;
     let previous = session.state;
+    if previous == SessionState::Paused && event == SessionEvent::Pause {
+        return Ok(session);
+    }
     session.apply(event)?;
 
-    let resuming = previous == SessionState::Paused && event == SessionEvent::Resume;
+    let resuming = previous == SessionState::Paused && session.state == SessionState::Running;
     let freezes_time = event == SessionEvent::Pause || resuming;
     if freezes_time {
         session.actual_sec = actual_sec;
@@ -259,7 +301,8 @@ pub fn apply_event_in_tx(
     let updated = codec::fmt_ts(&now);
     if resuming {
         tx.execute(
-            "UPDATE sessions SET state = ?2, actual_sec = ?3, started_at = ?4, updated_at = ?4 \
+            "UPDATE sessions SET state = ?2, actual_sec = ?3, started_at = ?4, updated_at = ?4, paused_at = NULL, \
+             checkpoint_sec = ?3, checkpoint_at = ?4, checkpoint_started_at = ?4 \
              WHERE id = ?1",
             params![
                 id.to_string(),
@@ -268,18 +311,124 @@ pub fn apply_event_in_tx(
                 updated,
             ],
         )?;
+    } else if event == SessionEvent::Pause {
+        tx.execute(
+            "UPDATE sessions SET state = ?2, actual_sec = ?3, updated_at = ?4, paused_at = ?4, \
+             checkpoint_sec = ?3, checkpoint_at = ?4, checkpoint_started_at = started_at WHERE id = ?1",
+            params![id.to_string(), codec::session_state::to_str(session.state), i64::from(session.actual_sec), updated],
+        )?;
     } else {
         tx.execute(
-            "UPDATE sessions SET state = ?2, actual_sec = ?3, updated_at = ?4 WHERE id = ?1",
+            "UPDATE sessions SET state = ?2, actual_sec = ?3, updated_at = ?4, \
+             checkpoint_sec = ?5, checkpoint_at = ?4, checkpoint_started_at = started_at WHERE id = ?1",
             params![
                 id.to_string(),
                 codec::session_state::to_str(session.state),
                 i64::from(session.actual_sec),
                 updated,
+                i64::from(actual_sec.max(session.actual_sec)),
             ],
         )?;
     }
     get(tx, id)
+}
+
+/// 保存当前运行段的累计快照，不改变 actual_sec 基数或任何时间轴字段。
+/// 重读段起点、基数和状态，拒绝 Pause/Resume/Finish 之前读取的迟到心跳。
+pub fn checkpoint_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    expected: &Session,
+    actual_sec: u32,
+    now: Timestamp,
+    min_interval_sec: u32,
+) -> Result<bool, StoreError> {
+    let current = get(tx, expected.id)?;
+    if !matches!(current.state, SessionState::Running | SessionState::Overtime)
+        || current.state != expected.state
+        || current.started_at != expected.started_at
+        || current.actual_sec != expected.actual_sec
+        || current.ended_at.is_some()
+    {
+        return Ok(false);
+    }
+    let (saved_sec, saved_at, saved_owner) = tx.query_row_and_then(
+        "SELECT checkpoint_sec, checkpoint_at, checkpoint_started_at FROM sessions WHERE id = ?1",
+        params![current.id.to_string()],
+        |row| checkpoint_columns(row, 0),
+    )?;
+    if actual_sec < current.actual_sec {
+        return Ok(false);
+    }
+    let saved = trusted_checkpoint(&current, saved_sec, saved_at, saved_owner)
+        .map(|(sec, _)| sec).unwrap_or(current.actual_sec);
+    if actual_sec < saved || actual_sec.saturating_sub(saved) < min_interval_sec {
+        return Ok(false);
+    }
+    tx.execute(
+        "UPDATE sessions SET checkpoint_sec = ?2, checkpoint_at = ?3, checkpoint_started_at = started_at WHERE id = ?1",
+        params![current.id.to_string(), i64::from(actual_sec), codec::fmt_ts(&now)],
+    )?;
+    Ok(true)
+}
+
+/// 新配对按 owner 判定段归属，墙钟回拨后 at 可以早于 started_at。
+/// 旧 NULL owner 沿用保守校验，缺对或错段只信已完成区间的基数。
+fn trusted_checkpoint(
+    session: &Session,
+    sec: Option<u32>,
+    at: Option<Timestamp>,
+    owner: Option<Timestamp>,
+) -> Option<(u32, Timestamp)> {
+    sec.zip(at).filter(|(sec, at)| {
+        *sec >= session.actual_sec && match owner {
+            Some(owner) => owner == session.started_at,
+            None => *at >= session.started_at,
+        }
+    })
+}
+
+fn checkpoint_columns(row: &rusqlite::Row<'_>, offset: usize)
+    -> Result<(Option<u32>, Option<Timestamp>, Option<Timestamp>), StoreError>
+{
+    let parsed = (|| Ok((super::opt_u32(row, offset)?, opt_ts(row, offset + 1)?, opt_ts(row, offset + 2)?)))();
+    parsed.map_err(|error: StoreError| StoreError::Sqlite(rusqlite::Error::FromSqlConversionFailure(
+        offset, rusqlite::types::Type::Text, Box::new(error),
+    )))
+}
+
+/// 新进程启动屏障：所有遗留运行段冻结到可信检查点，Starting 取消且不入账。
+/// 无检查点或旧段快照仅保留已落盘 actual_sec；绝不按启动墙钟补算未知尾段。
+/// 调用方须在返回上下文、启动调度器之前提交事务，失败时阻止启动。
+pub fn freeze_unfinished_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    now: Timestamp,
+) -> Result<usize, StoreError> {
+    let sql = format!(
+        "SELECT {COLUMNS}, checkpoint_sec, checkpoint_at, checkpoint_started_at FROM sessions \
+         WHERE state IN ('starting', 'running', 'overtime') ORDER BY started_at, id"
+    );
+    let rows = {
+        let mut stmt = tx.prepare(&sql)?;
+        let records = stmt.query_and_then([], |row| -> Result<_, StoreError> {
+            let (sec, at, owner) = checkpoint_columns(row, 12)?;
+            Ok((row_to_session(row)?, sec, at, owner))
+        })?;
+        records.collect::<Result<Vec<_>, _>>()?
+    };
+    for (session, checkpoint_sec, checkpoint_at, checkpoint_owner) in &rows {
+        if session.state == SessionState::Starting {
+            cancel_starting_in_tx(tx, session.id, EndReason::UserStop, now)?;
+            continue;
+        }
+        let checkpoint = trusted_checkpoint(session, *checkpoint_sec, *checkpoint_at, *checkpoint_owner);
+        let (actual, paused_at) = checkpoint.unwrap_or((session.actual_sec, session.started_at));
+        tx.execute(
+            "UPDATE sessions SET state = 'paused', actual_sec = ?2, paused_at = ?3, updated_at = ?4, \
+             checkpoint_sec = ?2, checkpoint_at = ?3, checkpoint_started_at = started_at WHERE id = ?1",
+            params![session.id.to_string(), i64::from(actual), codec::fmt_ts(&paused_at), codec::fmt_ts(&now)],
+        )?;
+    }
+    Ok(rows.len())
 }
 
 /// 续期（+5/+10 分钟，仅允许 5 或 10）。
@@ -326,7 +475,41 @@ pub fn evidence_kind_for(reason: EndReason) -> EvidenceKind {
     }
 }
 
-/// 单事务收尾：sessions + evidence + tasks.updated_at。
+/// 取消仍在启动缓冲内的会话；无加密、证据或后台 IO，可供启动恢复流程复用。
+/// 事务内重读状态，已经进入 Running 的会话不能通过此入口取消。
+pub fn cancel_starting_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: SessionId,
+    reason: EndReason,
+    now: Timestamp,
+) -> Result<Session, StoreError> {
+    let session = get(tx, id)?;
+    if session.state == SessionState::Finished {
+        return Ok(session);
+    }
+    if !matches!(reason, EndReason::UserStop | EndReason::Switch) {
+        return Err(StoreError::Invalid("starting cancellation requires a stop reason".into()));
+    }
+    if session.state != SessionState::Starting {
+        return Err(StoreError::Conflict("session has already left the starting buffer".into()));
+    }
+    let at = codec::fmt_ts(&now);
+    tx.execute(
+        "UPDATE sessions SET state = 'finished', actual_sec = 0, ended_reason = ?2,
+         ended_at = ?3, updated_at = ?3, paused_at = NULL, checkpoint_sec = 0, checkpoint_at = ?3, checkpoint_started_at = NULL WHERE id = ?1",
+        params![id.to_string(), codec::end_reason::to_str(reason), at],
+    )?;
+    tx.execute(
+        "UPDATE tasks SET status = CASE
+            WHEN EXISTS (SELECT 1 FROM plan_items WHERE task_id = ?1) THEN 'scheduled'
+            ELSE 'ready' END, updated_at = ?2
+         WHERE id = ?1 AND status NOT IN ('done', 'archived')",
+        params![session.task_id.to_string(), at],
+    )?;
+    get(tx, id)
+}
+
+/// 单事务收尾：sessions + evidence + 关联步骤完成与任务状态。
 ///
 /// 幂等：对已 finished 的会话重复调用直接返回当前状态，不重复写账本。
 pub fn finish_in_tx(
@@ -339,19 +522,20 @@ pub fn finish_in_tx(
     if session.state == SessionState::Finished {
         return Ok(session);
     }
+    if session.state == SessionState::Starting && matches!(req.reason, EndReason::UserStop | EndReason::Switch) {
+        return cancel_starting_in_tx(tx, req.session_id, req.reason, now);
+    }
 
     session.actual_sec = req.actual_sec;
     session.ended_reason = Some(req.reason);
     session.apply(SessionEvent::Finish)?;
+    session.ended_at = Some(now);
     let updated = codec::fmt_ts(&now);
-    let ended = session
-        .ended_at
-        .map(|t| codec::fmt_ts(&t))
-        .unwrap_or_else(|| updated.clone());
+    let ended = updated.clone();
 
     tx.execute(
         "UPDATE sessions SET state = 'finished', ended_reason = ?2, actual_sec = ?3, \
-         ended_at = ?4, updated_at = ?5 WHERE id = ?1",
+         ended_at = ?4, updated_at = ?5, checkpoint_sec = ?3, checkpoint_at = ?4, checkpoint_started_at = started_at WHERE id = ?1",
         params![
             req.session_id.to_string(),
             codec::end_reason::to_str(req.reason),
@@ -385,9 +569,31 @@ pub fn finish_in_tx(
         ],
     )?;
 
+    let task_status = if req.reason == EndReason::Completed {
+        if let Some(step_id) = session.step_id {
+            let step = super::steps::complete_in_tx(tx, step_id, now)?;
+            if step.task_id != session.task_id {
+                return Err(StoreError::Corrupt("session step belongs to another task".into()));
+            }
+            let remaining: i64 = tx.query_row(
+                "SELECT count(1) FROM steps WHERE task_id = ?1 AND completed_at IS NULL",
+                params![session.task_id.to_string()],
+                |row| row.get(0),
+            )?;
+            if remaining == 0 {
+                TaskStatus::Done
+            } else {
+                TaskStatus::Ready
+            }
+        } else {
+            TaskStatus::Done
+        }
+    } else {
+        TaskStatus::Ready
+    };
     tx.execute(
-        "UPDATE tasks SET status = 'ready', updated_at = ?2 WHERE id = ?1",
-        params![session.task_id.to_string(), updated],
+        "UPDATE tasks SET status = ?3, updated_at = ?2 WHERE id = ?1",
+        params![session.task_id.to_string(), updated, task_status.as_str()],
     )?;
 
     get(tx, req.session_id)
@@ -438,6 +644,87 @@ mod tests {
         })
         .unwrap();
         task
+    }
+
+    #[test]
+    fn expected_switch_rolls_back_finish_when_new_insert_fails() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let old = new_session(task);
+        let old_id = old.id;
+        let now = old.started_at;
+        db.write_tx(move |tx| {
+            start_in_tx(tx, &old, now)?;
+            apply_event_in_tx(tx, old_id, SessionEvent::Start, 0, now).map(|_| ())
+        }).unwrap();
+        // 重用主键，确保错误发生在旧段 finish/evidence 之后的新段 INSERT。
+        let next = NewSession { id: old_id, ..new_session(task) };
+        let crypto = f.crypto();
+        assert!(db.write_tx_ret(move |tx| start_with_expected_in_tx(
+            tx, &next, Some(old_id), 90, &crypto, now,
+        )).is_err());
+        db.read(|conn| {
+            let old = get(conn, old_id)?;
+            assert_eq!(old.state, SessionState::Running);
+            assert_eq!(old.actual_sec, 0);
+            assert!(old.ended_at.is_none());
+            assert_eq!(super::super::tasks::get(conn, task)?.status, TaskStatus::Active);
+            let count: i64 = conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?;
+            assert_eq!(count, 0);
+            Ok(())
+        }).unwrap();
+    }
+
+    fn seed_steps(db: &crate::actor::DbClient, task: TaskId, count: u16) -> Vec<StepId> {
+        let ids: Vec<_> = (0..count).map(|_| StepId::new()).collect();
+        let inserted = ids.clone();
+        db.write_tx(move |tx| {
+            for (seq, id) in inserted.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO steps (id, task_id, seq, action, est_min, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, '写一段', 5, '2026-11-29T00:00:00Z', '2026-11-29T00:00:00Z')",
+                    params![id.to_string(), task.to_string(), seq as i64],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        ids
+    }
+
+    fn finish_step(
+        db: &crate::actor::DbClient,
+        crypto: &crate::crypto::Crypto,
+        task: TaskId,
+        step_id: StepId,
+        reason: EndReason,
+        now: Timestamp,
+    ) -> Session {
+        let new = NewSession { step_id: Some(step_id), ..new_session(task) };
+        let session_id = new.id;
+        db.write_tx(move |tx| {
+            start_in_tx(tx, &new, now)?;
+            apply_event_in_tx(tx, session_id, SessionEvent::Start, 0, now).map(|_| ())
+        })
+            .unwrap();
+        let crypto = crypto.clone();
+        db.write_tx_ret(move |tx| {
+            finish_in_tx(
+                tx,
+                &FinishSession {
+                    session_id,
+                    reason,
+                    actual_sec: 300,
+                    evidence_id: EvidenceId::new(),
+                    evidence_kind: None,
+                    note: None,
+                },
+                &crypto,
+                now,
+            )
+        })
+        .unwrap()
     }
 
     #[test]
@@ -520,6 +807,61 @@ mod tests {
             })
             .unwrap();
         assert!(!updated_at.is_empty(), "任务 updated_at 必须被刷新");
+        let status = db.read(|conn| super::super::tasks::get(conn, task)).unwrap().status;
+        assert_eq!(status, TaskStatus::Done, "无关联步骤的做完了必须完成任务");
+    }
+
+    #[test]
+    fn completed_sessions_advance_two_steps_and_preserve_idempotency() {
+        let f = fixture();
+        let db = f.db();
+        let crypto = f.crypto();
+        let task = seed_task(&db);
+        let steps = seed_steps(&db, task, 2);
+        let first_at = ts("2026-12-04T08:00:00Z");
+        let first = finish_step(&db, &crypto, task, steps[0], EndReason::Completed, first_at);
+        let stored = db.read(|conn| super::super::steps::list_by_task(conn, task)).unwrap();
+        assert_eq!(stored[0].completed_at, Some(first_at));
+        assert!(stored[1].completed_at.is_none(), "只能完成会话所关联的步骤");
+        assert_eq!(db.read(|conn| super::super::tasks::get(conn, task)).unwrap().status, TaskStatus::Ready);
+
+        let again = db.write_tx_ret({
+            let crypto = crypto.clone();
+            move |tx| {
+                finish_in_tx(tx, &FinishSession {
+                    session_id: first.id,
+                    reason: EndReason::UserStop,
+                    actual_sec: 600,
+                    evidence_id: EvidenceId::new(),
+                    evidence_kind: None,
+                    note: None,
+                }, &crypto, ts("2026-12-04T08:10:00Z"))
+            }
+        }).unwrap();
+        assert_eq!(again, first, "重复结束必须保留首次会话结果");
+        assert_eq!(db.read(|conn| super::super::steps::get(conn, steps[0])).unwrap().completed_at, Some(first_at));
+        let count: i64 = db.read(|conn| Ok(conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?)).unwrap();
+        assert_eq!(count, 1, "重复结束不得再写证据");
+
+        let last_at = ts("2026-12-04T08:20:00Z");
+        finish_step(&db, &crypto, task, steps[1], EndReason::Completed, last_at);
+        assert_eq!(db.read(|conn| super::super::steps::get(conn, steps[1])).unwrap().completed_at, Some(last_at));
+        assert_eq!(db.read(|conn| super::super::tasks::get(conn, task)).unwrap().status, TaskStatus::Done);
+    }
+
+    #[test]
+    fn non_completed_endings_leave_steps_open_and_task_ready() {
+        for reason in [EndReason::UserStop, EndReason::Switch, EndReason::TimeUp] {
+            let f = fixture();
+            let db = f.db();
+            let crypto = f.crypto();
+            let task = seed_task(&db);
+            let steps = seed_steps(&db, task, 1);
+            let finished = finish_step(&db, &crypto, task, steps[0], reason, adhd_domain::now());
+            assert_eq!(finished.ended_reason, Some(reason));
+            assert!(db.read(|conn| super::super::steps::get(conn, steps[0])).unwrap().completed_at.is_none());
+            assert_eq!(db.read(|conn| super::super::tasks::get(conn, task)).unwrap().status, TaskStatus::Ready);
+        }
     }
 
     #[test]
@@ -530,7 +872,10 @@ mod tests {
         let task = seed_task(&db);
         let s = new_session(task);
         let sid = s.id;
-        db.write_tx(move |tx| start_in_tx(tx, &s, adhd_domain::now()).map(|_| ()))
+        db.write_tx(move |tx| {
+            start_in_tx(tx, &s, adhd_domain::now())?;
+            apply_event_in_tx(tx, sid, SessionEvent::Start, 0, adhd_domain::now()).map(|_| ())
+        })
             .unwrap();
         let req = FinishSession {
             session_id: sid,
@@ -571,7 +916,8 @@ mod tests {
         let db = f.db();
         let crypto = f.crypto();
         let task = seed_task(&db);
-        let s = new_session(task);
+        let step = seed_steps(&db, task, 1)[0];
+        let s = NewSession { step_id: Some(step), ..new_session(task) };
         let sid = s.id;
         db.write_tx(move |tx| start_in_tx(tx, &s, adhd_domain::now()).map(|_| ()))
             .unwrap();
@@ -612,6 +958,8 @@ mod tests {
             .read(|c| Ok(c.query_row("SELECT count(1) FROM evidence", [], |r| r.get(0))?))
             .unwrap();
         assert_eq!(evidence_count, 0, "证据必须回滚，不能出现部分写入");
+        assert!(db.read(|conn| super::super::steps::get(conn, step)).unwrap().completed_at.is_none(), "步骤完成必须回滚");
+        assert_eq!(db.read(|conn| super::super::tasks::get(conn, task)).unwrap().status, TaskStatus::Active, "任务状态必须回滚");
     }
 
     #[test]
@@ -636,6 +984,425 @@ mod tests {
 
     fn ts(raw: &str) -> Timestamp {
         crate::codec::parse_ts(raw).expect("valid test timestamp")
+    }
+
+    fn pause_anchor(db: &crate::actor::DbClient, id: SessionId) -> Option<Timestamp> {
+        db.read(move |conn| {
+            let raw: Option<String> = conn.query_row(
+                "SELECT paused_at FROM sessions WHERE id = ?1",
+                params![id.to_string()], |row| row.get(0),
+            )?;
+            raw.map(|value| codec::parse_ts(&value)).transpose()
+        }).unwrap()
+    }
+
+    #[test]
+    fn pause_anchor_tracks_each_pause_and_ignores_repeated_pause_and_extend() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let began = ts("2026-12-04T08:00:00Z");
+        let new = NewSession { started_at: began, ..new_session(task) };
+        let id = new.id;
+        db.write_tx(move |tx| {
+            start_in_tx(tx, &new, began)?;
+            apply_event_in_tx(tx, id, SessionEvent::Start, 0, began)?;
+            Ok(())
+        }).unwrap();
+        assert!(pause_anchor(&db, id).is_none());
+        let first_pause = began + chrono::Duration::minutes(10);
+        db.write_tx(move |tx| apply_event_in_tx(tx, id, SessionEvent::Pause, 600, first_pause).map(|_| ())).unwrap();
+        assert_eq!(pause_anchor(&db, id), Some(first_pause));
+        let resumed = began + chrono::Duration::minutes(20);
+        db.write_tx(move |tx| apply_event_in_tx(tx, id, SessionEvent::Resume, 600, resumed).map(|_| ())).unwrap();
+        assert!(pause_anchor(&db, id).is_none(), "Resume必须清除旧暂停锚");
+        let second_pause = resumed + chrono::Duration::minutes(5);
+        let paused = db.write_tx_ret(move |tx| apply_event_in_tx(tx, id, SessionEvent::Pause, 900, second_pause)).unwrap();
+        assert_eq!(paused.actual_sec, 900);
+        assert_eq!(pause_anchor(&db, id), Some(second_pause));
+        let later = second_pause + chrono::Duration::minutes(10);
+        let repeated = db.write_tx_ret(move |tx| apply_event_in_tx(tx, id, SessionEvent::Pause, 999, later)).unwrap();
+        assert_eq!(repeated, paused, "重复Pause不得改锚、实际秒或updated_at");
+        db.write_tx(move |tx| extend_in_tx(tx, id, 5, later).map(|_| ())).unwrap();
+        assert_eq!(pause_anchor(&db, id), Some(second_pause));
+        let rows = db.read(move |conn| list_for_time(conn, began, later)).unwrap();
+        assert_eq!(rows[0].paused_at, Some(second_pause), "时间页聚合必须带上落盘锚");
+        assert_eq!(rows[0].session.state, SessionState::Paused);
+        assert_eq!(rows[0].session.actual_sec, 900);
+    }
+
+    #[test]
+    fn pause_anchor_rolls_back_with_session_state() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let new = new_session(task);
+        let id = new.id;
+        db.write_tx(move |tx| {
+            start_in_tx(tx, &new, adhd_domain::now())?;
+            apply_event_in_tx(tx, id, SessionEvent::Start, 0, adhd_domain::now()).map(|_| ())
+        }).unwrap();
+        let error = db.write_tx(move |tx| {
+            apply_event_in_tx(tx, id, SessionEvent::Pause, 600, adhd_domain::now())?;
+            tx.execute("UPDATE sessions SET missing_column = 1", [])?;
+            Ok(())
+        });
+        assert!(error.is_err());
+        let session = db.read(move |conn| get(conn, id)).unwrap();
+        assert_eq!(session.state, SessionState::Running);
+        assert_eq!(session.actual_sec, 0);
+        assert!(pause_anchor(&db, id).is_none());
+    }
+
+    #[test]
+    fn pause_anchor_survives_database_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pause-anchor.sqlite");
+        let mut conn = Connection::open(&path).unwrap();
+        crate::migrate::apply(&conn).unwrap();
+        let task = TaskId::new();
+        conn.execute(
+            "INSERT INTO tasks (id, title, status, created_at, updated_at)
+             VALUES (?1, '读论文', 'ready', '2026-12-04T08:00:00Z', '2026-12-04T08:00:00Z')",
+            [task.to_string()],
+        ).unwrap();
+        let began = ts("2026-12-04T08:00:00Z");
+        let new = NewSession { started_at: began, ..new_session(task) };
+        let id = new.id;
+        let paused_at = began + chrono::Duration::minutes(10);
+        let tx = conn.transaction().unwrap();
+        start_in_tx(&tx, &new, began).unwrap();
+        apply_event_in_tx(&tx, id, SessionEvent::Start, 0, began).unwrap();
+        apply_event_in_tx(&tx, id, SessionEvent::Pause, 600, paused_at).unwrap();
+        extend_in_tx(&tx, id, 5, paused_at + chrono::Duration::minutes(10)).unwrap();
+        tx.commit().unwrap();
+        drop(conn);
+
+        let reopened = Connection::open(&path).unwrap();
+        crate::migrate::apply(&reopened).unwrap();
+        let rows = list_for_time(&reopened, began, paused_at + chrono::Duration::days(1)).unwrap();
+        assert_eq!(rows[0].paused_at, Some(paused_at));
+        assert_eq!(rows[0].session.state, SessionState::Paused);
+        assert_eq!(rows[0].session.actual_sec, 600);
+        assert_eq!(rows[0].session.planned_sec, 900);
+    }
+
+    #[test]
+    fn starting_stop_at_zero_one_or_two_seconds_cancels_without_evidence_or_step_completion() {
+        for seconds in 0..=2 {
+            for reason in [EndReason::UserStop, EndReason::Switch] {
+                for scheduled in [false, true] {
+                    let f = fixture();
+                    let db = f.db();
+                    let task = seed_task(&db);
+                    let step = seed_steps(&db, task, 1)[0];
+                    let began = ts("2026-12-04T08:00:00Z");
+                    if scheduled {
+                        db.write_tx(move |tx| {
+                            let date = codec::parse_date("2026-12-04")?;
+                            super::super::plans::set_energy_in_tx(tx, date, adhd_domain::plan::EnergyLevel::E2, began)?;
+                            super::super::plans::set_items_in_tx(tx, date, &[adhd_domain::plan::PlanItemInput {
+                                task_id: task, bucket: adhd_domain::plan::Bucket::Must, planned_min: 10,
+                            }], began)
+                        }).unwrap();
+                    }
+                    let new = NewSession { started_at: began, step_id: Some(step), ..new_session(task) };
+                    let id = new.id;
+                    db.write_tx(move |tx| start_in_tx(tx, &new, began).map(|_| ())).unwrap();
+                    let now = began + chrono::Duration::seconds(seconds);
+                    let crypto = f.crypto();
+                    let cancelled = db.write_tx_ret({
+                        let crypto = crypto.clone();
+                        move |tx| finish_in_tx(tx, &FinishSession {
+                            session_id: id, reason, actual_sec: seconds as u32,
+                            evidence_id: EvidenceId::new(), evidence_kind: None, note: Some("取消备注".into()),
+                        }, &crypto, now)
+                    }).unwrap();
+                    assert_eq!(cancelled.state, SessionState::Finished);
+                    assert_eq!(cancelled.actual_sec, 0);
+                    assert_eq!(cancelled.ended_at, Some(now));
+                    assert_eq!(cancelled.updated_at, now);
+                    assert_eq!(cancelled.ended_reason, Some(reason));
+                    let status = db.read(move |conn| super::super::tasks::get(conn, task)).unwrap().status;
+                    assert_eq!(status, if scheduled { TaskStatus::Scheduled } else { TaskStatus::Ready });
+                    assert!(db.read(move |conn| super::super::steps::get(conn, step)).unwrap().completed_at.is_none());
+                    assert!(db.read(active).unwrap().is_none());
+                    let repeated = db.write_tx_ret(move |tx| finish_in_tx(tx, &FinishSession {
+                        session_id: id, reason: EndReason::Completed, actual_sec: 600,
+                        evidence_id: EvidenceId::new(), evidence_kind: None, note: None,
+                    }, &crypto, now + chrono::Duration::minutes(10))).unwrap();
+                    assert_eq!(repeated, cancelled, "重复结束不能把取消改为完成");
+                    let evidence_count: i64 = db.read(|conn| Ok(conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?)).unwrap();
+                    assert_eq!(evidence_count, 0, "缓冲取消不得记账，包括带备注的取消");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn finish_uses_transaction_state_when_third_second_start_competes() {
+        for tick_first in [false, true] {
+            let f = fixture();
+            let db = f.db();
+            let crypto = f.crypto();
+            let task = seed_task(&db);
+            let began = ts("2026-12-04T08:00:00Z");
+            let new = NewSession { started_at: began, ..new_session(task) };
+            let id = new.id;
+            db.write_tx(move |tx| start_in_tx(tx, &new, began).map(|_| ())).unwrap();
+            // 请求准备时还是Starting；写事务最终观察的状态决定是否取消。
+            let req = FinishSession {
+                session_id: id, reason: EndReason::UserStop, actual_sec: 3,
+                evidence_id: EvidenceId::new(), evidence_kind: None, note: None,
+            };
+            let now = began + chrono::Duration::seconds(3);
+            if tick_first {
+                db.write_tx(move |tx| apply_event_in_tx(tx, id, SessionEvent::Start, 0, now).map(|_| ())).unwrap();
+            }
+            let finished = db.write_tx_ret(move |tx| finish_in_tx(tx, &req, &crypto, now)).unwrap();
+            assert_eq!(finished.actual_sec, if tick_first { 3 } else { 0 });
+            assert_eq!(finished.ended_at, Some(now));
+            let count: i64 = db.read(|conn| Ok(conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?)).unwrap();
+            assert_eq!(count, if tick_first { 1 } else { 0 });
+            if !tick_first {
+                assert!(db.write_tx(move |tx| apply_event_in_tx(tx, id, SessionEvent::Start, 0, now).map(|_| ())).is_err());
+                assert_eq!(db.read(move |conn| get(conn, id)).unwrap().actual_sec, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn starting_completed_remains_a_normal_completion_with_authoritative_end_time() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let step = seed_steps(&db, task, 1)[0];
+        let began = ts("2026-12-04T08:00:00Z");
+        let new = NewSession { started_at: began, step_id: Some(step), ..new_session(task) };
+        let id = new.id;
+        db.write_tx(move |tx| start_in_tx(tx, &new, began).map(|_| ())).unwrap();
+        let now = began + chrono::Duration::seconds(2);
+        let crypto = f.crypto();
+        let finished = db.write_tx_ret(move |tx| finish_in_tx(tx, &FinishSession {
+            session_id: id, reason: EndReason::Completed, actual_sec: 2,
+            evidence_id: EvidenceId::new(), evidence_kind: None, note: None,
+        }, &crypto, now)).unwrap();
+        assert_eq!(finished.actual_sec, 2);
+        assert_eq!(finished.ended_at, Some(now));
+        assert_eq!(db.read(move |conn| super::super::tasks::get(conn, task)).unwrap().status, TaskStatus::Done);
+        assert_eq!(db.read(move |conn| super::super::steps::get(conn, step)).unwrap().completed_at, Some(now));
+        let occurred: String = db.read(|conn| Ok(conn.query_row("SELECT occurred_at FROM evidence", [], |row| row.get(0))?)).unwrap();
+        assert_eq!(occurred, codec::fmt_ts(&now), "会话与证据必须使用同一权威结束时间");
+    }
+
+    #[test]
+    fn starting_cancellation_preserves_terminal_task_status_and_rolls_back_on_failure() {
+        for status in [TaskStatus::Done, TaskStatus::Archived] {
+            let f = fixture();
+            let db = f.db();
+            let task = seed_task(&db);
+            let new = new_session(task);
+            let id = new.id;
+            db.write_tx(move |tx| {
+                start_in_tx(tx, &new, adhd_domain::now())?;
+                tx.execute("UPDATE tasks SET status = ?2 WHERE id = ?1", params![task.to_string(), status.as_str()])?;
+                cancel_starting_in_tx(tx, id, EndReason::Switch, adhd_domain::now()).map(|_| ())
+            }).unwrap();
+            assert_eq!(db.read(move |conn| super::super::tasks::get(conn, task)).unwrap().status, status);
+        }
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let new = new_session(task);
+        let id = new.id;
+        db.write_tx(move |tx| start_in_tx(tx, &new, adhd_domain::now()).map(|_| ())).unwrap();
+        let result = db.write_tx(move |tx| {
+            cancel_starting_in_tx(tx, id, EndReason::UserStop, adhd_domain::now())?;
+            tx.execute("UPDATE tasks SET missing_column = 1", [])?;
+            Ok(())
+        });
+        assert!(result.is_err());
+        let session = db.read(move |conn| get(conn, id)).unwrap();
+        assert_eq!(session.state, SessionState::Starting);
+        assert!(session.ended_at.is_none());
+        assert_eq!(db.read(move |conn| super::super::tasks::get(conn, task)).unwrap().status, TaskStatus::Active);
+    }
+
+    fn checkpoint(db: &crate::actor::DbClient, id: SessionId) -> (Option<u32>, Option<Timestamp>) {
+        db.read(move |conn| conn.query_row_and_then(
+            "SELECT checkpoint_sec, checkpoint_at FROM sessions WHERE id = ?1",
+            params![id.to_string()],
+            |row| -> Result<_, StoreError> { Ok((super::super::opt_u32(row, 0)?, opt_ts(row, 1)?)) },
+        )).unwrap()
+    }
+
+    #[test]
+    fn checkpoint_lifecycle_preserves_segment_base_and_final_total() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let began = ts("2026-12-04T08:00:00Z");
+        let new = NewSession { started_at: began, ..new_session(task) };
+        let id = new.id;
+        db.write_tx(move |tx| start_in_tx(tx, &new, began).map(|_| ())).unwrap();
+        assert_eq!(checkpoint(&db, id), (Some(0), Some(began)));
+        let running = db.write_tx_ret(move |tx| apply_event_in_tx(tx, id, SessionEvent::Start, 3, began + chrono::Duration::seconds(3))).unwrap();
+        let sampled = began + chrono::Duration::seconds(8);
+        assert!(db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &running, 8, sampled, 5)).unwrap());
+        let running = db.read(move |conn| get(conn, id)).unwrap();
+        assert_eq!(running.actual_sec, 0, "运行快照不能改变当前段基数");
+        assert_eq!(running.started_at, began);
+        assert!(!db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &running, 10, began + chrono::Duration::seconds(10), 5)).unwrap());
+        db.write_tx(move |tx| extend_in_tx(tx, id, 5, began + chrono::Duration::seconds(11)).map(|_| ())).unwrap();
+        assert_eq!(checkpoint(&db, id), (Some(8), Some(sampled)), "延长不得移动运行检查点");
+        let paused_at = began + chrono::Duration::seconds(12);
+        db.write_tx(move |tx| apply_event_in_tx(tx, id, SessionEvent::Pause, 12, paused_at).map(|_| ())).unwrap();
+        assert_eq!(checkpoint(&db, id), (Some(12), Some(paused_at)));
+        let resumed_at = began + chrono::Duration::hours(3);
+        let resumed = db.write_tx_ret(move |tx| apply_event_in_tx(tx, id, SessionEvent::Resume, 12, resumed_at)).unwrap();
+        assert_eq!(checkpoint(&db, id), (Some(12), Some(resumed_at)));
+        assert!(db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &resumed, 17, resumed_at + chrono::Duration::seconds(5), 5)).unwrap());
+        assert_eq!(db.read(move |conn| get(conn, id)).unwrap().actual_sec, 12);
+        let ended = resumed_at + chrono::Duration::seconds(6);
+        let crypto = f.crypto();
+        let finished = db.write_tx_ret(move |tx| finish_in_tx(tx, &FinishSession {
+            session_id: id, reason: EndReason::UserStop, actual_sec: 18,
+            evidence_id: EvidenceId::new(), evidence_kind: None, note: None,
+        }, &crypto, ended)).unwrap();
+        assert_eq!(finished.actual_sec, 18, "检查点与新段不能重复相加");
+        assert_eq!(checkpoint(&db, id), (Some(18), Some(ended)));
+    }
+
+    #[test]
+    fn checkpoint_rejects_late_snapshot_after_pause_resume_or_finish() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db);
+        let began = ts("2026-12-04T08:00:00Z");
+        let new = NewSession { started_at: began, ..new_session(task) };
+        let id = new.id;
+        let old = db.write_tx_ret(move |tx| {
+            start_in_tx(tx, &new, began)?;
+            apply_event_in_tx(tx, id, SessionEvent::Start, 0, began)
+        }).unwrap();
+        let paused_at = began + chrono::Duration::seconds(20);
+        db.write_tx(move |tx| apply_event_in_tx(tx, id, SessionEvent::Pause, 20, paused_at).map(|_| ())).unwrap();
+        let late = old.clone();
+        assert!(!db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &late, 200, paused_at, 0)).unwrap());
+        let resumed_at = began + chrono::Duration::hours(3);
+        let resumed = db.write_tx_ret(move |tx| apply_event_in_tx(tx, id, SessionEvent::Resume, 20, resumed_at)).unwrap();
+        assert!(!db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &old, 200, resumed_at, 0)).unwrap());
+        assert_eq!(checkpoint(&db, id), (Some(20), Some(resumed_at)), "迟到心跳不能污染新段");
+        let crypto = f.crypto();
+        db.write_tx(move |tx| finish_in_tx(tx, &FinishSession {
+            session_id: id, reason: EndReason::UserStop, actual_sec: 20,
+            evidence_id: EvidenceId::new(), evidence_kind: None, note: None,
+        }, &crypto, resumed_at).map(|_| ())).unwrap();
+        assert!(!db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &resumed, 300, resumed_at, 0)).unwrap());
+        assert_eq!(checkpoint(&db, id), (Some(20), Some(resumed_at)));
+    }
+
+    #[test]
+    fn startup_freeze_preserves_closed_segments_when_checkpoint_is_missing_or_stale() {
+        let began = ts("2026-12-04T08:00:00Z");
+        let sampled = began + chrono::Duration::seconds(10);
+        for (saved_sec, saved_at, expected_actual, expected_anchor) in [
+            (None, None, 300, began),
+            (Some(50), Some(sampled), 300, began),
+            (Some(500), Some(began - chrono::Duration::minutes(10)), 300, began),
+            (Some(500), None, 300, began),
+            (None, Some(sampled), 300, began),
+            (Some(310), Some(sampled), 310, sampled),
+        ] {
+            let f = fixture();
+            let db = f.db();
+            let task = seed_task(&db);
+            let id = insert_raw_session(&db, task, began, None, "running");
+            db.write_tx(move |tx| {
+                tx.execute(
+                    "UPDATE sessions SET checkpoint_sec = ?2, checkpoint_at = ?3 WHERE id = ?1",
+                    params![id.to_string(), saved_sec, saved_at.map(|at| codec::fmt_ts(&at))],
+                )?;
+                assert_eq!(freeze_unfinished_in_tx(tx, began + chrono::Duration::hours(5))?, 1);
+                Ok(())
+            }).unwrap();
+            let paused = db.read(move |conn| get(conn, id)).unwrap();
+            assert_eq!(paused.state, SessionState::Paused);
+            assert_eq!(paused.actual_sec, expected_actual);
+            assert_eq!(pause_anchor(&db, id), Some(expected_anchor));
+            assert_eq!(checkpoint(&db, id), (Some(expected_actual), Some(expected_anchor)));
+        }
+    }
+
+    #[test]
+    fn checkpoint_owner_survives_wall_rollback_reopen_and_freezes_without_offline_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollback-checkpoint.sqlite");
+        let path = path.to_str().unwrap();
+        let writer = crate::actor::open_connection(path, false).unwrap();
+        crate::migrate::apply(&writer).unwrap();
+        let db = crate::actor::DbClient::start(writer, path).unwrap();
+        let task = seed_task(&db);
+        let began = ts("2026-12-04T08:00:00Z");
+        let new = NewSession { started_at: began, ..new_session(task) };
+        let id = new.id;
+        let running = db.write_tx_ret(move |tx| {
+            start_in_tx(tx, &new, began)?;
+            apply_event_in_tx(tx, id, SessionEvent::Start, 3, began)
+        }).unwrap();
+        let sample_at = began - chrono::Duration::hours(1);
+        let expected = running.clone();
+        assert!(db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &expected, 8, sample_at, 5)).unwrap());
+        let expected = running.clone();
+        assert!(!db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &expected, 7, began, 0)).unwrap(), "累计不能回退");
+        assert!(!db.write_tx_ret(move |tx| checkpoint_in_tx(tx, &running, 12, began, 5)).unwrap(), "只看累计差节流");
+        db.shutdown().unwrap();
+        drop(db);
+
+        let writer = crate::actor::open_connection(path, false).unwrap();
+        crate::migrate::apply(&writer).unwrap();
+        let db = crate::actor::DbClient::start(writer, path).unwrap();
+        let offline_now = began + chrono::Duration::days(2);
+        assert_eq!(db.write_tx_ret(move |tx| freeze_unfinished_in_tx(tx, offline_now)).unwrap(), 1);
+        let frozen = db.read(move |conn| get(conn, id)).unwrap();
+        assert_eq!(frozen.state, SessionState::Paused);
+        assert_eq!(frozen.actual_sec, 8, "新 owner 配对可信，不能因墙钟回拨丢失累计");
+        assert_eq!(pause_anchor(&db, id), Some(sample_at));
+        assert_eq!(db.write_tx_ret(move |tx| freeze_unfinished_in_tx(tx, offline_now)).unwrap(), 0);
+        let resumed = db.write_tx_ret(move |tx| apply_event_in_tx(tx, id, SessionEvent::Resume, 8, offline_now)).unwrap();
+        let new_owner: String = db.read(move |conn| Ok(conn.query_row(
+            "SELECT checkpoint_started_at FROM sessions WHERE id = ?1", [id.to_string()], |row| row.get(0),
+        )?)).unwrap();
+        assert_eq!(new_owner, codec::fmt_ts(&resumed.started_at));
+        assert_eq!(checkpoint(&db, id), (Some(8), Some(offline_now)), "显式恢复才开始新段");
+        db.shutdown().unwrap();
+    }
+
+    #[test]
+    fn checkpoint_freeze_rejects_wrong_owner_and_corrupt_pair_atomically() {
+        let began = ts("2026-12-04T08:00:00Z");
+        for corrupt in [false, true] {
+            let f = fixture();
+            let db = f.db();
+            let task = seed_task(&db);
+            let id = insert_raw_session(&db, task, began, None, "running");
+            db.write_tx(move |tx| {
+                tx.execute("UPDATE sessions SET checkpoint_sec = 310, checkpoint_at = ?2, checkpoint_started_at = ?3 WHERE id = ?1",
+                    params![id.to_string(), codec::fmt_ts(&began),
+                        if corrupt { "broken".to_string() } else { codec::fmt_ts(&(began - chrono::Duration::hours(1))) }])?;
+                Ok(())
+            }).unwrap();
+            let result = db.write_tx_ret(move |tx| freeze_unfinished_in_tx(tx, began + chrono::Duration::hours(5)));
+            let stored = db.read(move |conn| get(conn, id)).unwrap();
+            if corrupt {
+                assert_eq!(result.unwrap_err().code(), ErrorCode::E004);
+                assert_eq!(stored.state, SessionState::Running, "损坏 checkpoint 阻止整笔冻结提交");
+            } else {
+                assert_eq!(result.unwrap(), 1);
+                assert_eq!(stored.state, SessionState::Paused);
+                assert_eq!(stored.actual_sec, 300, "错段 owner 即便墙钟看似合法也不可信");
+            }
+        }
     }
 
     /// 直接写库造一条会话（绕过状态机，测试窗口查询用）。

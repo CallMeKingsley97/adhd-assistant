@@ -1,3 +1,4 @@
+import { useDataGuard } from "../../store/data.store";
 import { Heart } from "lucide-react";
 import { useState } from "react";
 
@@ -12,13 +13,14 @@ import { useSettingsStore } from "../../store/settings.store";
 
 /** 回看今天：只陈述事实；“说点有用的”给出可选下一步，不做评价。 */
 export function DayReviewCard({ review }: { review: DayReview }) {
+  const isCurrent = useDataGuard();
   const settings = useSettingsStore((state) => state.settings);
   const [utterance, setUtterance] = useState<CompassionUtterance | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function ask(): Promise<void> {
-    if (busy) return;
+    if (!isCurrent() || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -27,11 +29,13 @@ export function DayReviewCard({ review }: { review: DayReview }) {
         evidence: review.smallest ?? review.evidence[0] ?? null,
         taskTitle: null,
       });
+      if (!isCurrent()) return;
       setUtterance(result);
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 

@@ -1,3 +1,4 @@
+import { useDataGuard } from "../../store/data.store";
 import { Clock, Flame, Layers } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -65,6 +66,7 @@ export interface TimeViewProps {
  * 数据只在切换范围、手动重试、或 tick 判定「该重拉了」时取一次。
  */
 export function TimeView({ initialRange = "today", onStartFocus }: TimeViewProps) {
+  const isCurrent = useDataGuard();
   const [preset, setPreset] = useState<RangePreset>(initialRange);
   const [overview, setOverview] = useState<TimeOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -88,17 +90,17 @@ export function TimeView({ initialRange = "today", onStartFocus }: TimeViewProps
     async function load(): Promise<void> {
       try {
         const data = await ipc.timeOverview(rangeOf(preset));
-        if (!alive) return;
+        if (!alive || !isCurrent()) return;
         loadedPresetRef.current = preset;
         setOverview(data);
         setError(null);
       } catch (caught) {
-        if (!alive) return;
+        if (!alive || !isCurrent()) return;
         setError(errorMessage(caught));
         setOverview(null);
         loadedPresetRef.current = null;
       } finally {
-        if (alive) setLoading(false);
+        if (alive && isCurrent()) setLoading(false);
       }
     }
 
@@ -106,7 +108,7 @@ export function TimeView({ initialRange = "today", onStartFocus }: TimeViewProps
     return () => {
       alive = false;
     };
-  }, [preset, reloadKey]);
+  }, [preset, reloadKey, isCurrent]);
 
   useEffect(
     () => () => {
@@ -119,9 +121,11 @@ export function TimeView({ initialRange = "today", onStartFocus }: TimeViewProps
   );
 
   function scheduleReload(): void {
+    if (!isCurrent()) return;
     if (reloadTimerRef.current !== null) return;
     reloadTimerRef.current = window.setTimeout(() => {
       reloadTimerRef.current = null;
+      if (!isCurrent()) return;
       setReloadKey((key) => key + 1);
     }, RELOAD_DEBOUNCE_MS);
   }
@@ -184,6 +188,7 @@ interface TimeBodyProps {
  * 页头与范围切换不跟随重渲染。
  */
 function TimeBody({ overview, preset, onNeedReload, onStartFocus }: TimeBodyProps) {
+  const isCurrent = useDataGuard();
   const [live, setLive] = useState<LiveState | null>(null);
   const prevTickRef = useRef<PrevTick | null>(null);
 
@@ -192,6 +197,7 @@ function TimeBody({ overview, preset, onNeedReload, onStartFocus }: TimeBodyProp
   const isToday = preset === "today";
 
   useAppEvent(EVENTS.sessionTick, (tick: SessionTick) => {
+    if (!isCurrent()) return;
     // 真实后端空闲也每秒发一次 tick（hasSession=false）；mock 只在有会话时发且不带该字段。
     // 缺字段按「有会话」处理，显式 false 才算结束。
     const hasSession = tick.hasSession !== false;

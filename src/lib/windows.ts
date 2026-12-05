@@ -1,6 +1,8 @@
 /** 窗口打开/交接辅助：Tauri 走命令，浏览器走页面路由。 */
 import { ipc, type WindowLabel } from "./ipc";
+import { assertDataGeneration } from "./errors";
 import { isTauriRuntime } from "./transport";
+import { dataGeneration } from "../store/data.store";
 
 interface WindowSpec {
   path: string;
@@ -18,8 +20,10 @@ const SPECS: Record<WindowLabel, WindowSpec> = {
 const browserWindows: Partial<Record<WindowLabel, Window>> = {};
 
 export async function openWindow(label: WindowLabel): Promise<void> {
+  const generation = dataGeneration();
   if (isTauriRuntime()) {
     await ipc.windowShow(label);
+    assertDataGeneration(generation);
     return;
   }
   const spec = SPECS[label];
@@ -30,11 +34,15 @@ export async function openWindow(label: WindowLabel): Promise<void> {
 
 /** 隐藏应用窗口；浏览器演示关闭对应弹出页。 */
 export async function hideWindow(label: WindowLabel): Promise<void> {
+  const generation = dataGeneration();
   if (isTauriRuntime()) {
     try {
       const { Window } = await import("@tauri-apps/api/window");
+      assertDataGeneration(generation);
       const target = await Window.getByLabel(label);
+      assertDataGeneration(generation);
       await target?.hide();
+      assertDataGeneration(generation);
     } catch {
       // 窗口可能尚未创建或已关闭；隐藏失败不影响页面切换。
     }
@@ -56,6 +64,21 @@ export function isBrowserDemo(): boolean {
   return !isTauriRuntime();
 }
 
+let requestedWindowTheme: "light" | "dark" | null = null;
+
+/** 原生窗口按钮与应用内主题一致，旧的异步模块加载不能反向覆盖新主题。 */
+export async function syncNativeWindowTheme(theme: "light" | "dark"): Promise<void> {
+  if (!isTauriRuntime()) return;
+  requestedWindowTheme = theme;
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    if (requestedWindowTheme !== theme) return;
+    await getCurrentWindow().setTheme(theme);
+  } catch {
+    // 原生外观同步失败时仍保留可操作的窗口及页面主题。
+  }
+}
+
 /** 捕获窗三态高度（逻辑像素，与后端 `routes::capture::height` 保持一致）。 */
 export const CAPTURE_HEIGHT = {
   input: 64,
@@ -71,13 +94,18 @@ export const CAPTURE_HEIGHT = {
  * 浏览器演示下什么都不做。
  */
 export async function setCaptureHeight(height: number): Promise<void> {
+  const generation = dataGeneration();
   if (!isTauriRuntime()) return;
   try {
     const { getCurrentWindow, LogicalSize } = await import("@tauri-apps/api/window");
+    assertDataGeneration(generation);
     const win = getCurrentWindow();
     const scale = await win.scaleFactor();
+    assertDataGeneration(generation);
     const size = await win.outerSize();
+    assertDataGeneration(generation);
     await win.setSize(new LogicalSize(size.width / scale, height));
+    assertDataGeneration(generation);
   } catch {
     // 调整失败不影响功能：下一次唤出时后端会复位。
   }
@@ -89,10 +117,13 @@ export function closeCurrentWindow(): void {
 
 /** 从捕获窗进入主窗：Tauri 直接展示，浏览器带上演示参数。 */
 export async function moveToMain(demo: Record<string, string> = {}): Promise<void> {
+  const generation = dataGeneration();
   const handoff = demo.taskId ? ({ kind: "breakdown", taskId: demo.taskId } as const) : null;
   if (isTauriRuntime()) {
     await ipc.windowShow("main", handoff);
+    assertDataGeneration(generation);
     await hideWindow("capture");
+    assertDataGeneration(generation);
     return;
   }
   browserHandoff(demo);

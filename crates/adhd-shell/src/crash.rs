@@ -115,6 +115,18 @@ impl StartupRecovery {
     }
 }
 
+/// 同步启动屏障：直接使用迁移后的主连接，冻结提交成功后才能装配运行上下文。
+/// 不访问草稿、加密器或平台；任一冻结失败时整个事务回滚，并向 bootstrap 返回错误。
+pub fn freeze_sessions_on_startup(
+    writer: &rusqlite::Connection,
+    now: Timestamp,
+) -> Result<usize, adhd_store::error::StoreError> {
+    let tx = writer.unchecked_transaction()?;
+    let frozen = adhd_store::repo::sessions::freeze_unfinished_in_tx(&tx, now)?;
+    tx.commit()?;
+    Ok(frozen)
+}
+
 /// 启动时读取草稿与未完成会话。
 ///
 /// 草稿从 `settings.draft.capture` 读取（已解密）；未完成会话取 `sessions` 里
@@ -147,6 +159,190 @@ pub fn recovery_hint_key(r: &StartupRecovery) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::test_support::fixture;
+    use adhd_domain::session::{SessionEvent, SessionState};
+    use adhd_store::repo::sessions;
+
+    /// 隔离持久库复用生产启动屏障，且在屏障提交之后才暴露上下文。
+    /// 固定测试密钥与 NoopPlatform 不接触用户库、Keychain 或真实应用。
+    fn file_context(path: &str, clock: crate::Clock) -> Result<crate::AppContext, adhd_store::error::StoreError> {
+        let writer = adhd_store::actor::open_connection(path, false)?;
+        adhd_store::migrate::apply(&writer)?;
+        freeze_sessions_on_startup(&writer, clock.now())?;
+        let db = adhd_store::DbClient::start(writer, path)?;
+        Ok(crate::AppContext::new(
+            db, adhd_domain::settings::AppSettings::default(),
+            std::sync::Arc::new(crate::platform::NoopPlatform), clock,
+            adhd_store::crypto::Crypto::from_key_bytes(&[9; adhd_store::crypto::KEY_LEN]),
+        ))
+    }
+
+    fn paused_at(ctx: &crate::AppContext, id: adhd_domain::ids::SessionId) -> Option<Timestamp> {
+        ctx.db.read(move |conn| {
+            let rows = sessions::list_for_time(conn, ctx.clock.now(), ctx.clock.now())?;
+            Ok(rows.into_iter().find(|row| row.session.id == id).and_then(|row| row.paused_at))
+        }).unwrap()
+    }
+
+    #[tokio::test]
+    async fn file_reopen_freezes_running_before_first_tick_and_resume_adds_only_new_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("running.sqlite").to_string_lossy().to_string();
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let ctx = file_context(&path, f.ctx.clock.clone()).unwrap();
+        drop(f);
+        let task = crate::test_support::seed_ready_task(&ctx, "隔离专注");
+        let session = crate::routes::session::start(&ctx, task, 0, 10).await.unwrap();
+        let id = session.id;
+        clock.advance_secs(3);
+        assert_eq!(crate::scheduler::tick_once(&ctx).unwrap().state, Some(SessionState::Running));
+        clock.advance_secs(10);
+        crate::scheduler::tick_once(&ctx).unwrap();
+        let sampled_at = ctx.clock.now();
+        clock.advance_secs(2);
+        crate::scheduler::tick_once(&ctx).unwrap();
+        assert_eq!(ctx.db.read(move |conn| sessions::get(conn, id)).unwrap().actual_sec, 0);
+        let source_clock = ctx.clock.clone();
+        ctx.db.shutdown().unwrap();
+        drop(ctx);
+
+        clock.advance_secs(5 * 3600);
+        let reopened = file_context(&path, source_clock.clone()).unwrap();
+        let frozen = crate::routes::session::active(&reopened).await.unwrap().unwrap();
+        assert_eq!(frozen.state, SessionState::Paused, "返回上下文前必须已经冻结");
+        assert_eq!(frozen.actual_sec, 13, "仅采信最近落盘心跳，丢弃两秒未知尾段及全部离线时间");
+        assert_eq!(paused_at(&reopened, id), Some(sampled_at));
+        let first_tick = crate::scheduler::tick_once(&reopened).unwrap();
+        assert_eq!(first_tick.state, Some(SessionState::Paused));
+        assert_eq!(first_tick.remaining_sec, 587);
+        assert!(!first_tick.overtime, "离线五小时不能驱动TimeUp");
+        clock.advance_secs(3600);
+        crate::scheduler::tick_once(&reopened).unwrap();
+        assert_eq!(crate::routes::session::active(&reopened).await.unwrap().unwrap(), frozen);
+        let resumed = crate::routes::session::resume(&reopened, id).await.unwrap();
+        assert_eq!(resumed.state, SessionState::Running);
+        assert_eq!(resumed.actual_sec, 13);
+        assert_eq!(resumed.started_at, reopened.clock.now());
+        clock.advance_secs(7);
+        crate::scheduler::tick_once(&reopened).unwrap();
+        let recovery = recover_on_startup(&reopened.db, &reopened.crypto).unwrap();
+        assert_eq!(recovery.unfinished_session, Some(id.to_string()));
+        assert_eq!(crate::routes::session::active(&reopened).await.unwrap().unwrap().state, SessionState::Running,
+            "异步提示读取不能再次冻结用户已恢复的段");
+        let finished = crate::routes::session::finish(&reopened, id, crate::routes::session::FinishOutcome {
+            kind: crate::routes::session::FinishOutcomeKind::Partial, note: None,
+        }).await.unwrap();
+        assert_eq!(finished.actual_sec, 20, "新段仅加七秒，不能double-add检查点");
+        reopened.db.shutdown().unwrap();
+        drop(reopened);
+        let final_context = file_context(&path, source_clock).unwrap();
+        assert_eq!(final_context.db.read(move |conn| sessions::get(conn, id)).unwrap(), finished);
+    }
+
+    #[tokio::test]
+    async fn file_reopen_freezes_overtime_and_leaves_existing_paused_session_unchanged() {
+        for already_paused in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("paused.sqlite").to_string_lossy().to_string();
+            let (f, clock) = crate::test_support::fixture_with_clock();
+            let ctx = file_context(&path, f.ctx.clock.clone()).unwrap();
+            drop(f);
+            let task = crate::test_support::seed_ready_task(&ctx, "隔离超时");
+            let id = crate::routes::session::start(&ctx, task, 0, 1).await.unwrap().id;
+            clock.advance_secs(3);
+            crate::scheduler::tick_once(&ctx).unwrap();
+            clock.advance_secs(70);
+            assert_eq!(crate::scheduler::tick_once(&ctx).unwrap().state, Some(SessionState::Overtime));
+            if already_paused {
+                crate::routes::session::pause(&ctx, id).await.unwrap();
+                clock.advance_secs(600);
+                crate::routes::session::extend(&ctx, id, 5).await.unwrap();
+            }
+            let before = crate::routes::session::active(&ctx).await.unwrap().unwrap();
+            let before_anchor = paused_at(&ctx, id);
+            let source_clock = ctx.clock.clone();
+            ctx.db.shutdown().unwrap();
+            drop(ctx);
+            clock.advance_secs(5 * 3600);
+            let reopened = file_context(&path, source_clock).unwrap();
+            let after = crate::routes::session::active(&reopened).await.unwrap().unwrap();
+            assert_eq!(after.state, SessionState::Paused);
+            assert_eq!(after.actual_sec, 73);
+            if already_paused {
+                assert_eq!(after, before, "原Paused全部会话字段应保持不变，包括延长后的updated_at");
+                assert_eq!(paused_at(&reopened, id), before_anchor);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn file_reopen_cancels_starting_without_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("starting.sqlite").to_string_lossy().to_string();
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let ctx = file_context(&path, f.ctx.clock.clone()).unwrap();
+        drop(f);
+        let task = crate::test_support::seed_ready_task(&ctx, "隔离取消");
+        let id = crate::routes::session::start(&ctx, task, 0, 10).await.unwrap().id;
+        clock.advance_secs(2);
+        crate::scheduler::tick_once(&ctx).unwrap();
+        let source_clock = ctx.clock.clone();
+        ctx.db.shutdown().unwrap();
+        drop(ctx);
+        clock.advance_secs(5 * 3600);
+        let reopened = file_context(&path, source_clock).unwrap();
+        assert!(crate::routes::session::active(&reopened).await.unwrap().is_none());
+        let cancelled = reopened.db.read(move |conn| sessions::get(conn, id)).unwrap();
+        assert_eq!(cancelled.state, SessionState::Finished);
+        assert_eq!(cancelled.actual_sec, 0);
+        assert_eq!(reopened.db.read(move |conn| adhd_store::repo::tasks::get(conn, task)).unwrap().status,
+            adhd_domain::task::TaskStatus::Ready);
+        let evidence: i64 = reopened.db.read(|conn| Ok(conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?)).unwrap();
+        assert_eq!(evidence, 0);
+        assert!(!crate::scheduler::tick_once(&reopened).unwrap().has_session);
+    }
+
+    #[test]
+    fn startup_freeze_failure_rolls_back_all_sessions_and_does_not_return_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("failure.sqlite").to_string_lossy().to_string();
+        let (f, _clock) = crate::test_support::fixture_with_clock();
+        let mut writer = adhd_store::actor::open_connection(&path, false).unwrap();
+        adhd_store::migrate::apply(&writer).unwrap();
+        let began = f.ctx.clock.now();
+        let task = adhd_domain::ids::TaskId::new();
+        writer.execute(
+            "INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES (?1, '隔离回滚', 'ready', ?2, ?2)",
+            rusqlite::params![task.to_string(), began.to_rfc3339()],
+        ).unwrap();
+        let running = adhd_domain::ids::SessionId::new();
+        let starting = adhd_domain::ids::SessionId::new();
+        let tx = writer.transaction().unwrap();
+        sessions::start_in_tx(&tx, &sessions::NewSession {
+            id: running, task_id: task, step_id: None, planned_sec: 600, started_at: began, continue_of: None,
+        }, began).unwrap();
+        sessions::apply_event_in_tx(&tx, running, SessionEvent::Start, 20, began + chrono::Duration::seconds(20)).unwrap();
+        // 异常历史可存在多条活动行；第二条Starting取消失败时第一条冻结也必须回滚。
+        tx.execute(
+            "INSERT INTO sessions (id, task_id, planned_sec, started_at, actual_sec, state, created_at, updated_at)
+             VALUES (?1, ?2, 600, ?3, 0, 'starting', ?3, ?3)",
+            rusqlite::params![starting.to_string(), task.to_string(), (began + chrono::Duration::seconds(30)).to_rfc3339()],
+        ).unwrap();
+        tx.execute_batch("CREATE TRIGGER fail_startup_cancel BEFORE UPDATE OF status ON tasks
+                          BEGIN SELECT RAISE(ABORT, 'injected startup failure'); END;").unwrap();
+        tx.commit().unwrap();
+        drop(writer);
+        assert!(file_context(&path, f.ctx.clock.clone()).is_err(), "冻结失败不得暴露可调度上下文");
+        let writer = adhd_store::actor::open_connection(&path, false).unwrap();
+        assert_eq!(sessions::get(&writer, running).unwrap().state, SessionState::Running);
+        assert_eq!(sessions::get(&writer, running).unwrap().actual_sec, 0);
+        assert_eq!(sessions::get(&writer, starting).unwrap().state, SessionState::Starting);
+        let anchor: Option<String> = writer.query_row(
+            "SELECT paused_at FROM sessions WHERE id = ?1", [running.to_string()], |row| row.get(0),
+        ).unwrap();
+        assert!(anchor.is_none());
+        let evidence: i64 = writer.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0)).unwrap();
+        assert_eq!(evidence, 0);
+    }
 
     #[test]
     fn crash_log_truncates_and_flattens_payload() {

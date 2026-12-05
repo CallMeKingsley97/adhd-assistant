@@ -1,5 +1,18 @@
 import type { AppErrorShape, ConsentId, ErrorCode } from "./ipc";
 import { t } from "./i18n";
+import { isCurrentGeneration } from "../store/data.store";
+
+/** 不携带旧业务结果、原错误或 cause，避免清库后继续传播旧内容。 */
+export class StaleDataError extends Error {
+  constructor() {
+    super("Data generation expired");
+    this.name = "StaleDataError";
+  }
+}
+
+export function assertDataGeneration(generation: number): void {
+  if (!isCurrentGeneration(generation)) throw new StaleDataError();
+}
 
 const DEFAULT_KEYS: Record<ErrorCode, string> = {
   E001: "error.invalid_argument",
@@ -20,9 +33,12 @@ const DEFAULT_KEYS: Record<ErrorCode, string> = {
 };
 
 export function toAppError(error: unknown): AppErrorShape {
+  if (error instanceof StaleDataError) {
+    return { code: "E015", messageKey: DEFAULT_KEYS.E015, retryable: false, detail: null };
+  }
   if (typeof error === "object" && error !== null && "code" in error) {
     const candidate = error as Partial<AppErrorShape>;
-    if (typeof candidate.code === "string" && /^E0\d{2}$/.test(candidate.code)) {
+    if (typeof candidate.code === "string" && Object.prototype.hasOwnProperty.call(DEFAULT_KEYS, candidate.code)) {
       const code = candidate.code as ErrorCode;
       return {
         code,
@@ -47,6 +63,7 @@ export function toAppError(error: unknown): AppErrorShape {
 
 /** UI 只按 message_key 取本地化文案，不解析原始字符串。 */
 export function errorMessage(error: unknown): string {
+  if (error instanceof StaleDataError) return "";
   const appError = toAppError(error);
   const localized = t(appError.messageKey);
   if (localized !== appError.messageKey) return localized;

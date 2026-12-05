@@ -143,8 +143,9 @@ pub async fn session_start(
     task_id: TaskId,
     step_index: u16,
     planned_min: u16,
+    expected_active_id: Option<SessionId>,
 ) -> Result<Session, AppError> {
-    routes::session::start(&state.ctx, task_id, step_index, planned_min).await
+    routes::session::start_with_expected(&state.ctx, task_id, step_index, planned_min, expected_active_id).await
 }
 
 /// 暂停。

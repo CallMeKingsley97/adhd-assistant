@@ -167,6 +167,13 @@ impl Crypto {
 
     /// 加密明文，`aad` 必须与 `decrypt` 时完全一致。
     pub fn encrypt(&self, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, StoreError> {
+        // 临时密钥只在当前进程有效。拒绝用它生成会写入持久库的密文，
+        // 避免调用方得到“保存成功”但重启后必然无法解密的数据。
+        if self.is_ephemeral() {
+            return Err(StoreError::Crypto(
+                "temporary key cannot persist encrypted data".into(),
+            ));
+        }
         let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
         let mut buf = plaintext.to_vec();
         self.cipher
@@ -346,8 +353,42 @@ mod tests {
         }
     }
 
+    struct FailingStore;
+
+    impl KeyStore for FailingStore {
+        fn load(&self) -> Result<Option<String>, StoreError> {
+            Err(StoreError::Keychain("test failure".into()))
+        }
+
+        fn store(&self, _secret: &str) -> Result<(), StoreError> {
+            Err(StoreError::Keychain("test failure".into()))
+        }
+
+        fn delete(&self) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
     fn crypto_with(store: &MemoryStore) -> Crypto {
         Crypto::try_from_store(store).expect("memory store 不应失败")
+    }
+
+    #[test]
+    fn ephemeral_key_rejects_persistent_encryption() {
+        let c = Crypto::with_store(&FailingStore);
+        assert!(c.is_ephemeral());
+
+        let err = c
+            .encrypt(b"sensitive text", b"settings.value_enc@test")
+            .expect_err("临时密钥不得生成可持久化密文");
+        assert_eq!(err.code(), adhd_domain::error::ErrorCode::E005);
+        assert!(!err.to_string().contains("sensitive text"));
+
+        let err = c
+            .encrypt_str("sensitive text", b"settings.value_enc@test")
+            .expect_err("encrypt_str 也必须继承临时密钥保护");
+        assert_eq!(err.code(), adhd_domain::error::ErrorCode::E005);
+        assert!(!err.to_string().contains("sensitive text"));
     }
 
     #[test]

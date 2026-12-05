@@ -1,0 +1,603 @@
+--- before/src/lib/time.ts
++++ after/src/lib/time.ts
+@@ -67,6 +67,11 @@
+   return `${year}-${month}-${day}`;
+ }
+ 
++/** 下一个本地午夜；日历构造自然覆盖 DST 的 23/25 小时日。 */
++export function nextLocalMidnight(from = new Date()): Date {
++  return new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1);
++}
++
+ export function dateOffsetString(days: number, from = new Date()): string {
+   const date = new Date(from);
+   date.setDate(date.getDate() + days);
+--- before/src/app/providers.tsx
++++ after/src/app/providers.tsx
+@@ -8,7 +8,7 @@
+ import { errorMessage } from "../lib/errors";
+ import type { SessionTick } from "../lib/ipc";
+ import { ensureTransport } from "../lib/transport";
+-import { localDateString } from "../lib/time";
++import { startCalendarClock, syncCalendarDay, useCalendarStore } from "../store/calendar.store";
+ import { dataGeneration, isCurrentGeneration, useDataStore } from "../store/data.store";
+ import { usePlanStore } from "../store/plan.store";
+ import { useSessionStore } from "../store/session.store";
+@@ -79,6 +79,8 @@
+  */
+ export function Providers({ children, windowKind, appearanceOverride }: ProvidersProps) {
+   const generation = useDataStore((state) => state.generation);
++  const today = useCalendarStore((state) => state.today);
++  const calendarRevision = useCalendarStore((state) => state.revision);
+   const settings = useSettingsStore((state) => state.settings);
+   const plan = usePlanStore((state) => state.plan);
+   const sessionTaskId = useSessionStore((state) => state.session?.taskId);
+@@ -96,7 +98,7 @@
+       if (cancelled) return;
+       // 先放行子组件，再水合数据；子组件只读 store，不会在传输就绪前调用 ipc。
+       setReady(true);
+-      const today = localDateString();
++      syncCalendarDay();
+       // 轻量窗口（捕获/悬浮条/设置）只读设置；任务、会话与计划由主窗持有，
+       // 也避免触碰各自 capability 未授权的命令。能力不足时保留默认外观。
+       const jobs: Array<Promise<unknown>> = [useSettingsStore.getState().load()];
+@@ -104,7 +106,6 @@
+         jobs.push(
+           useTasksStore.getState().refresh(),
+           useSessionStore.getState().hydrate(),
+-          usePlanStore.getState().load(today),
+         );
+       }
+       await Promise.allSettled(jobs);
+@@ -120,10 +121,26 @@
+   const dialogWindow =
+     windowKind === "main" || windowKind === "settings" || windowKind === "preview";
+ 
++  useEffect(() => startCalendarClock(), []);
++
+   useEffect(() => {
+     if (!ready || !fullWindow) return;
+-    const ids = [...(plan?.items.map((item) => item.taskId) ?? []), ...(sessionTaskId ? [sessionTaskId] : [])];
+-    void useTasksStore.getState().ensureByIds(ids).catch((caught) => {
++    const requestGeneration = dataGeneration();
++    void usePlanStore.getState().load(today).catch((caught) => {
++      const currentDay = syncCalendarDay();
++      if (isCurrentGeneration(requestGeneration) && currentDay === today && useCalendarStore.getState().revision === calendarRevision) {
++        useUiStore.getState().showToast(errorMessage(caught));
++      }
++    });
++  }, [ready, fullWindow, today, calendarRevision]);
++
++  useEffect(() => {
++    if (!ready || !fullWindow) return;
++    const store = useTasksStore.getState();
++    void Promise.all([
++      store.ensureByIds(plan?.items.map((item) => item.taskId) ?? [], "plan"),
++      store.ensureByIds(sessionTaskId ? [sessionTaskId] : []),
++    ]).catch((caught) => {
+       useUiStore.getState().showToast(errorMessage(caught));
+     });
+   }, [ready, fullWindow, plan, sessionTaskId]);
+@@ -135,8 +152,14 @@
+   }
+ 
+   function loadTodayPlan(): Promise<unknown> {
+-    return usePlanStore.getState().load(localDateString()).catch((caught) => {
+-      useUiStore.getState().showToast(errorMessage(caught));
++    const date = syncCalendarDay();
++    const revision = useCalendarStore.getState().revision;
++    const requestGeneration = dataGeneration();
++    return usePlanStore.getState().load(date).catch((caught) => {
++      const currentDay = syncCalendarDay();
++      if (isCurrentGeneration(requestGeneration) && currentDay === date && useCalendarStore.getState().revision === revision) {
++        useUiStore.getState().showToast(errorMessage(caught));
++      }
+     });
+   }
+ 
+@@ -152,7 +175,7 @@
+     EVENTS.planChanged,
+     (changedPlan) => {
+       // 事件可能排队跨过清库边界；只把它当失效信号，重新读取当前权威快照。
+-      if (changedPlan.date === localDateString()) void loadTodayPlan();
++      if (changedPlan.date === syncCalendarDay()) void loadTodayPlan();
+     },
+     fullWindow,
+   );
+--- before/src/store/plan.store.ts
++++ after/src/store/plan.store.ts
+@@ -1,13 +1,16 @@
+ /** 今日计划镜像。 */
+ import { create } from "zustand";
+ 
+-import { assertDataGeneration, errorMessage } from "../lib/errors";
++import { assertDataGeneration, errorMessage, StaleDataError } from "../lib/errors";
+ import type { DayPlan, EnergyLevel, PlanItemInput, PlanSuggestion } from "../lib/ipc";
+ import { ipc } from "../lib/ipc";
+ import { dataGeneration } from "./data.store";
++import { syncCalendarDay, useCalendarStore } from "./calendar.store";
++import { useTasksStore } from "./tasks.store";
+ 
+ interface PlanState {
+   plan: DayPlan | null;
++  targetDay: string;
+   loading: boolean;
+   error: string | null;
+   load: (date: string) => Promise<void>;
+@@ -15,63 +18,115 @@
+   setEnergy: (date: string, level: EnergyLevel) => Promise<DayPlan>;
+   setItems: (date: string, items: PlanItemInput[]) => Promise<DayPlan>;
+   replan: (date: string, level: EnergyLevel) => Promise<PlanSuggestion>;
++  changeDay: (date: string) => void;
+   clear: () => void;
+ }
+ 
+-export const usePlanStore = create<PlanState>((set) => {
++export const usePlanStore = create<PlanState>((set, get) => {
+   let readSequence = 0;
++  function assertDay(date: string, generation: number, revision: number): void {
++    assertDataGeneration(generation);
++    if (syncCalendarDay() !== date || get().targetDay !== date || useCalendarStore.getState().revision !== revision) {
++      throw new StaleDataError();
++    }
++  }
++  function acceptPlan(plan: DayPlan | null): void {
++    useTasksStore.getState().replacePlanReferences(plan?.items.map((item) => item.taskId) ?? []);
++    set({ plan, loading: false, error: null });
++  }
+   return {
+   plan: null,
++  targetDay: useCalendarStore.getState().today,
+   loading: true,
+   error: null,
+ 
+   async load(date) {
+     const generation = dataGeneration();
++    const revision = useCalendarStore.getState().revision;
++    assertDay(date, generation, revision);
+     const sequence = ++readSequence;
++    set({ loading: true, error: null });
+     try {
+       const plan = await ipc.planGet(date);
+-      assertDataGeneration(generation);
++      assertDay(date, generation, revision);
+       if (sequence !== readSequence) return;
+-      set({ plan, loading: false, error: null });
++      if (plan && plan.date !== date) throw new StaleDataError();
++      acceptPlan(plan);
+     } catch (error) {
+-      assertDataGeneration(generation);
++      assertDay(date, generation, revision);
+       if (sequence !== readSequence) return;
+       set({ loading: false, error: errorMessage(error) });
+     }
+   },
+ 
+   setPlan(plan) {
+-    set({ plan, loading: false });
++    if (syncCalendarDay() !== plan.date || get().targetDay !== plan.date) return;
++    readSequence += 1;
++    acceptPlan(plan);
+   },
+ 
+   async setEnergy(date, level) {
+     const generation = dataGeneration();
+-    const plan = await ipc.planSetEnergy(date, level);
+-    assertDataGeneration(generation);
+-    readSequence += 1;
+-    set({ plan, error: null });
+-    return plan;
++    const revision = useCalendarStore.getState().revision;
++    assertDay(date, generation, revision);
++    try {
++      const plan = await ipc.planSetEnergy(date, level);
++      assertDay(date, generation, revision);
++      if (plan.date !== date) throw new StaleDataError();
++      readSequence += 1;
++      acceptPlan(plan);
++      return plan;
++    } catch (error) {
++      assertDay(date, generation, revision);
++      throw error;
++    }
+   },
+ 
+   async setItems(date, items) {
+     const generation = dataGeneration();
+-    const plan = await ipc.planSetItems(date, items);
+-    assertDataGeneration(generation);
+-    readSequence += 1;
+-    set({ plan, error: null });
+-    return plan;
++    const revision = useCalendarStore.getState().revision;
++    assertDay(date, generation, revision);
++    try {
++      const plan = await ipc.planSetItems(date, items);
++      assertDay(date, generation, revision);
++      if (plan.date !== date) throw new StaleDataError();
++      readSequence += 1;
++      acceptPlan(plan);
++      return plan;
++    } catch (error) {
++      assertDay(date, generation, revision);
++      throw error;
++    }
+   },
+ 
+   async replan(date, level) {
+     const generation = dataGeneration();
+-    const suggestion = await ipc.planReplan(date, level);
+-    assertDataGeneration(generation);
+-    return suggestion;
++    const revision = useCalendarStore.getState().revision;
++    assertDay(date, generation, revision);
++    try {
++      const suggestion = await ipc.planReplan(date, level);
++      assertDay(date, generation, revision);
++      return suggestion;
++    } catch (error) {
++      assertDay(date, generation, revision);
++      throw error;
++    }
++  },
++
++  changeDay(date) {
++    if (get().targetDay === date) return;
++    readSequence += 1;
++    useTasksStore.getState().replacePlanReferences([]);
++    set({ targetDay: date, plan: null, loading: true, error: null });
+   },
+ 
+   clear() {
+     readSequence += 1;
++    useTasksStore.getState().replacePlanReferences([]);
+     set({ plan: null, loading: false, error: null });
+   },
+   };
+ });
++
++// 同步失效先于 React effect：休眠恢复后的旧按钮也无法向昨日提交。
++useCalendarStore.subscribe((state) => usePlanStore.getState().changeDay(state.today));
+--- before/src/store/tasks.store.ts
++++ after/src/store/tasks.store.ts
+@@ -11,7 +11,8 @@
+   loading: boolean;
+   error: string | null;
+   refresh: () => Promise<Task[]>;
+-  ensureByIds: (taskIds: string[]) => Promise<Task[]>;
++  ensureByIds: (taskIds: string[], owner?: "plan") => Promise<Task[]>;
++  replacePlanReferences: (taskIds: string[]) => void;
+   upsert: (task: Task) => void;
+   remove: (taskId: string) => void;
+   clear: () => void;
+@@ -33,6 +34,8 @@
+   const versions = new Map<string, number>();
+   const ensureRequests = new Map<string, number>();
+   const referencedIds = new Set<string>();
++  const planReferencedIds = new Set<string>();
++  const isReferenced = (id: string): boolean => referencedIds.has(id) || planReferencedIds.has(id);
+ 
+   return {
+   tasks: [],
+@@ -64,7 +67,8 @@
+       assertDataGeneration(generation);
+       if (request !== refreshSequence) return get().tasks;
+       const listed = orderedTasks(pages.flat());
+-      const missingReferences = Array.from(referencedIds).filter((id) => !listed.some((task) => task.id === id));
++      const missingReferences = Array.from(new Set([...referencedIds, ...planReferencedIds]))
++        .filter((id) => !listed.some((task) => task.id === id));
+       const deletedReferences: string[] = [];
+       const references = await Promise.all(missingReferences.map(async (id) => {
+         try {
+@@ -80,7 +84,7 @@
+       assertDataGeneration(generation);
+       if (request !== refreshSequence) return get().tasks;
+       const current = get().tasks;
+-      const unchanged = [...listed, ...references.filter((task): task is Task => task !== null)]
++      const unchanged = [...listed, ...references.filter((task): task is Task => task !== null && isReferenced(task.id))]
+         .filter((task) => (versions.get(task.id) ?? 0) <= before);
+       const changed = current.filter((task) => (versions.get(task.id) ?? 0) > before);
+       const tasks = orderedTasks([...unchanged, ...changed]);
+@@ -89,6 +93,7 @@
+       for (const id of deletedReferences) {
+         if ((versions.get(id) ?? 0) > before) continue;
+         referencedIds.delete(id);
++        planReferencedIds.delete(id);
+         versions.set(id, ++mutationSequence);
+       }
+       set({ tasks, loading: false, error: null });
+@@ -101,13 +106,14 @@
+     }
+   },
+ 
+-  async ensureByIds(taskIds) {
++  async ensureByIds(taskIds, owner) {
+     const generation = dataGeneration();
+-    const ids = Array.from(new Set(taskIds));
++    // plan 引用由权威计划替换；旧编辑层的迟到水合不能重新登记昨日引用。
++    const ids = Array.from(new Set(taskIds)).filter((id) => owner !== "plan" || planReferencedIds.has(id));
+     const missing = ids.filter((id) => !get().tasks.some((task) => task.id === id));
+     for (const id of ids) {
+       // 发起时登记，后续刷新也必须重核尚在途的引用；版本表示请求开始顺序。
+-      referencedIds.add(id);
++      if (owner !== "plan") referencedIds.add(id);
+       versions.set(id, ++mutationSequence);
+     }
+     const requests = missing.map((id) => {
+@@ -127,11 +133,24 @@
+       }
+       loaded.push(response.value);
+     }
+-    for (const task of loaded) {
+-      referencedIds.add(task.id);
+-    }
+     if (loaded.length) set((current) => ({ tasks: orderedTasks([...current.tasks, ...loaded]), error: null }));
+     return get().tasks.filter((task) => ids.includes(task.id));
++  },
++
++  replacePlanReferences(taskIds) {
++    const next = new Set(taskIds);
++    const released = new Set([...planReferencedIds].filter((id) => !next.has(id) && !referencedIds.has(id)));
++    planReferencedIds.clear();
++    for (const id of next) planReferencedIds.add(id);
++    for (const id of released) {
++      versions.set(id, ++mutationSequence);
++      ensureRequests.delete(id);
++    }
++    if (released.size) {
++      set((current) => ({
++        tasks: current.tasks.filter((task) => !released.has(task.id) || OPEN_STATUSES.includes(task.status)),
++      }));
++    }
+   },
+ 
+   upsert(task) {
+@@ -146,6 +165,7 @@
+   remove(taskId) {
+     versions.set(taskId, ++mutationSequence);
+     referencedIds.delete(taskId);
++    planReferencedIds.delete(taskId);
+     set((current) => ({ tasks: current.tasks.filter((task) => task.id !== taskId) }));
+   },
+ 
+@@ -156,6 +176,7 @@
+     versions.clear();
+     ensureRequests.clear();
+     referencedIds.clear();
++    planReferencedIds.clear();
+     set({ tasks: [], loading: false, error: null });
+   },
+   };
+--- before/src/features/plan/plan-view.tsx
++++ after/src/features/plan/plan-view.tsx
+@@ -1,7 +1,7 @@
+ import { useDataGuard } from "../../store/data.store";
+ import { CalendarDays, Check, Clock3, Play } from "lucide-react";
+ import { AnimatePresence, motion } from "motion/react";
+-import { useEffect, useMemo, useState } from "react";
++import { useCallback, useEffect, useMemo, useState } from "react";
+ 
+ import { Button } from "../../components/ui/button";
+ import { Card } from "../../components/ui/card";
+@@ -19,7 +19,7 @@
+ import { errorMessage } from "../../lib/errors";
+ import type { Bucket, DayPlan, EnergyLevel, PlanItemInput, PlanSuggestion, Task } from "../../lib/ipc";
+ import { SPRING_UI } from "../../lib/motion";
+-import { localDateString } from "../../lib/time";
++import { syncCalendarDay, useCalendarStore } from "../../store/calendar.store";
+ import { usePlanStore } from "../../store/plan.store";
+ import { useSessionStore } from "../../store/session.store";
+ import { useSettingsStore } from "../../store/settings.store";
+@@ -49,8 +49,21 @@
+ 
+ /** 计划：能量 → 5–7 个候选 → 开始第一件；超出容量 20% 才要求确认。 */
+ export function PlanView({ onStarted }: PlanViewProps) {
+-  const isCurrent = useDataGuard();
+-  const plan = usePlanStore((state) => state.plan);
++  const targetDay = useCalendarStore((state) => state.today);
++  const targetRevision = useCalendarStore((state) => state.revision);
++  return <PlanDayView key={`${targetDay}:${targetRevision}`} targetDay={targetDay} targetRevision={targetRevision} onStarted={onStarted} />;
++}
++
++function PlanDayView({ targetDay, targetRevision, onStarted }: PlanViewProps & { targetDay: string; targetRevision: number }) {
++  const isDataCurrent = useDataGuard();
++  const isCurrent = useCallback(
++    () => {
++      const currentDay = syncCalendarDay();
++      return isDataCurrent() && currentDay === targetDay && useCalendarStore.getState().revision === targetRevision;
++    },
++    [isDataCurrent, targetDay, targetRevision],
++  );
++  const plan = usePlanStore((state) => state.plan?.date === targetDay ? state.plan : null);
+   const planLoading = usePlanStore((state) => state.loading);
+   const setEnergy = usePlanStore((state) => state.setEnergy);
+   const setItems = usePlanStore((state) => state.setItems);
+@@ -60,7 +73,6 @@
+   const startSession = useSessionStore((state) => state.start);
+   const ageGate = useSettingsStore((state) => state.settings?.ageGate ?? "adult");
+ 
+-  const today = localDateString();
+   const [stage, setStage] = useState<Stage>("auto");
+   const [selectedEnergy, setSelectedEnergy] = useState<EnergyLevel | null>(null);
+   const [picked, setPicked] = useState<Record<string, PickedItem>>({});
+@@ -78,8 +90,9 @@
+ 
+   useEffect(() => {
+     let current = true;
++    if (!isCurrent()) return;
+     const missing = plan?.items.filter((item) => !tasks.some((task) => task.id === item.taskId)) ?? [];
+-    ensureByIds(missing.map((item) => item.taskId))
++    ensureByIds(missing.map((item) => item.taskId), "plan")
+       .then((loaded) => {
+         if (current && isCurrent()) setHydrated({ plan, tasks: loaded, error: null });
+       })
+@@ -192,7 +205,7 @@
+     try {
+       if (plan && plan.items.length > 0) {
+         try {
+-          const result = await replan(today, level);
++          const result = await replan(targetDay, level);
+           if (!isCurrent()) return;
+           if (result.overCapacity) {
+             setSuggestion(result);
+@@ -206,7 +219,7 @@
+         }
+       }
+       if (!isCurrent()) return;
+-      await setEnergy(today, level);
++      await setEnergy(targetDay, level);
+       if (!isCurrent()) return;
+       setStage("auto");
+     } catch (caught) {
+@@ -221,7 +234,7 @@
+     if (!isCurrent() || !pendingEnergy) return;
+     setBusy(true);
+     try {
+-      await setEnergy(today, pendingEnergy);
++      await setEnergy(targetDay, pendingEnergy);
+       if (!isCurrent()) return;
+       setPendingEnergy(null);
+       setSuggestion(null);
+@@ -257,7 +270,7 @@
+     setBusy(true);
+     setError(null);
+     try {
+-      await setItems(today, items);
++      await setItems(targetDay, items);
+       if (!isCurrent()) return;
+       setPendingSave(null);
+       setStage("auto");
+@@ -371,6 +384,8 @@
+               </div>
+             ) : (
+               <PlanChatPanel
++                targetDay={targetDay}
++                targetRevision={targetRevision}
+                 candidates={candidates}
+                 picked={picked}
+                 energy={energyChoice}
+--- before/src/features/plan/plan-chat-panel.tsx
++++ after/src/features/plan/plan-chat-panel.tsx
+@@ -1,6 +1,6 @@
+ import { useDataGuard } from "../../store/data.store";
+ import { MessageCircle, Send, Sparkles, X } from "lucide-react";
+-import { useRef, useState } from "react";
++import { useCallback, useRef, useState } from "react";
+ 
+ import { Button } from "../../components/ui/button";
+ import { Card } from "../../components/ui/card";
+@@ -25,7 +25,7 @@
+ } from "../../lib/ipc";
+ import { t } from "../../lib/i18n";
+ import { ipc } from "../../lib/ipc";
+-import { localDateString } from "../../lib/time";
++import { syncCalendarDay, useCalendarStore } from "../../store/calendar.store";
+ import { openWindow } from "../../lib/windows";
+ import { usePlanStore } from "../../store/plan.store";
+ import { useSettingsStore } from "../../store/settings.store";
+@@ -56,6 +56,8 @@
+ }
+ 
+ export interface PlanChatPanelProps {
++  targetDay: string;
++  targetRevision: number;
+   candidates: Task[];
+   picked: Record<string, PickedItem>;
+   energy: EnergyLevel | null;
+@@ -74,8 +76,19 @@
+  * - 任何失败都不调用 `setItems`；
+  * - 草稿应用必须先经用户确认（超容量 20% 再确认一次），应用后不自动开始会话。
+  */
+-export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChatPanelProps) {
+-  const isCurrent = useDataGuard();
++export function PlanChatPanel(props: PlanChatPanelProps) {
++  return <PlanDayChatPanel key={`${props.targetDay}:${props.targetRevision}`} {...props} />;
++}
++
++function PlanDayChatPanel({ targetDay, targetRevision, candidates, picked, energy, capacity }: PlanChatPanelProps) {
++  const isDataCurrent = useDataGuard();
++  const isCurrent = useCallback(
++    () => {
++      const currentDay = syncCalendarDay();
++      return isDataCurrent() && currentDay === targetDay && useCalendarStore.getState().revision === targetRevision;
++    },
++    [isDataCurrent, targetDay, targetRevision],
++  );
+   const cloudLlmEnabled = useSettingsStore((state) => state.settings?.cloudLlmEnabled ?? false);
+   const consentGranted = useSettingsStore(
+     (state) => state.consents.cloud_llm?.granted === true,
+@@ -152,6 +165,7 @@
+   }
+ 
+   async function refreshStatus(): Promise<void> {
++    if (!isCurrent()) return;
+     try {
+       const status = await ipc.planChatStatus();
+       if (!isCurrent()) return;
+@@ -277,7 +291,7 @@
+       return;
+     }
+     try {
+-      await usePlanStore.getState().setItems(localDateString(), items);
++      await usePlanStore.getState().setItems(targetDay, items);
+       if (!isCurrent()) return;
+       setDraft(null);
+       setOverride(false);
+--- before/src/store/calendar.store.ts
++++ after/src/store/calendar.store.ts
+@@ -0,0 +1,55 @@
++/** 本机日历：恢复前台与每次提交都同步校历，timer 只负责主动刷新。 */
++import { create } from "zustand";
++
++import { localDateString, nextLocalMidnight } from "../lib/time";
++
++export const useCalendarStore = create<{
++  today: string;
++  revision: number;
++  sync: () => string;
++}>((set, get) => ({
++  today: localDateString(),
++  revision: 0,
++  sync() {
++    const today = localDateString();
++    if (today !== get().today) set((state) => ({ today, revision: state.revision + 1 }));
++    return today;
++  },
++}));
++
++export function syncCalendarDay(): string {
++  return useCalendarStore.getState().sync();
++}
++
++let clockOwners = 0;
++let midnightTimer: ReturnType<typeof setTimeout> | null = null;
++
++function refreshClock(): void {
++  if (midnightTimer !== null) clearTimeout(midnightTimer);
++  syncCalendarDay();
++  const now = new Date();
++  midnightTimer = setTimeout(refreshClock, Math.max(1, nextLocalMidnight(now).getTime() - now.getTime()));
++}
++
++function onVisibilityChange(): void {
++  if (document.visibilityState === "visible") refreshClock();
++}
++
++/** 每个窗口进程只持有一个 timer；Providers 卸载后释放监听与定时器。 */
++export function startCalendarClock(): () => void {
++  if (clockOwners++ === 0) {
++    window.addEventListener("focus", refreshClock);
++    document.addEventListener("visibilitychange", onVisibilityChange);
++    refreshClock();
++  }
++  let released = false;
++  return () => {
++    if (released) return;
++    released = true;
++    if (--clockOwners !== 0) return;
++    window.removeEventListener("focus", refreshClock);
++    document.removeEventListener("visibilitychange", onVisibilityChange);
++    if (midnightTimer !== null) clearTimeout(midnightTimer);
++    midnightTimer = null;
++  };
++}

@@ -1,0 +1,151 @@
+{
+  "source_report": "../app-wide-bug-review-2026-12-04/03-code/bug-review-report.md",
+  "authorization": "用户授权按优先级挨个修复全部24项；实现及验证按BUG编号顺序。",
+  "current_bug": "BUG-024",
+  "bugs": [
+    {
+      "id": "BUG-001",
+      "priority": "P0",
+      "title": "临时密钥持久化写入",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-002",
+      "priority": "P0",
+      "title": "危机预检UTF8切片",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-003",
+      "priority": "P0",
+      "title": "清库后旧AI运行时",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-004",
+      "priority": "P0",
+      "title": "撤回后排队/重试发送",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-005",
+      "priority": "P0",
+      "title": "中文邻接证件号脱敏",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-006",
+      "priority": "P1",
+      "title": "完成步骤推进",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-007",
+      "priority": "P1",
+      "title": "本地日期证据查询",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-008",
+      "priority": "P1",
+      "title": "多次暂停时间轴终点",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-009",
+      "priority": "P1",
+      "title": "启动缓冲取消入账",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-010",
+      "priority": "P1",
+      "title": "重启计入离线时长",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-011",
+      "priority": "P1",
+      "title": "全部导出遗漏历史",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-012",
+      "priority": "P1",
+      "title": "45分钟久坐提醒",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-013",
+      "priority": "P1",
+      "title": "计时使用墙钟",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-014",
+      "priority": "P1",
+      "title": "本地细粒度步数",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-015",
+      "priority": "P1",
+      "title": "捕获窗交接复位",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-016",
+      "priority": "P1",
+      "title": "编辑计划遗漏已有条目",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-017",
+      "priority": "P1",
+      "title": "任务镜像截断",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-018",
+      "priority": "P1",
+      "title": "卡点解药启动冲突",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-019",
+      "priority": "P1",
+      "title": "暂停恢复ETA",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-020",
+      "priority": "P1",
+      "title": "清库后组件快照",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-021",
+      "priority": "P1",
+      "title": "跨日本日计划",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-022",
+      "priority": "P1",
+      "title": "mock拆解返回契约",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-023",
+      "priority": "P1",
+      "title": "轻量窗设置同步",
+      "status": "completed"
+    },
+    {
+      "id": "BUG-024",
+      "priority": "P1",
+      "title": "AI候选集合一致性",
+      "status": "completed"
+    }
+  ]
+}

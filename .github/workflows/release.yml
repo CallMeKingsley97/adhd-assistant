@@ -72,7 +72,17 @@ jobs:
           tagName: v__VERSION__
           releaseName: "ADHD Focus Rescue v__VERSION__"
           releaseBody: |
-            This release adds a recoverable task shelf, clearer session outcome history, an AI setup check before opening planning chat, and a horizontal 24-hour timeline.
+            This release fixes 24 issues across privacy, AI authorization, focus timing, evidence exports, task and plan consistency, and mock contracts. It also adds a macOS title bar that follows the app theme.
+
+            **Highlights**
+            - Block sensitive persistence with temporary keys, safely handle Unicode crisis checks and identifier redaction, and invalidate queued AI work after consent withdrawal or data deletion.
+            - Use monotonic focus timing and recovery checkpoints; correct pause/resume estimates, local-day records, buffered cancellation, full exports, and 45-minute break reminders.
+            - Preserve existing plans and task references, reject stale and cross-day results, synchronize appearance across windows, and validate AI plan drafts against one authoritative snapshot.
+            - Keep native macOS window buttons within a compact, theme-aware title bar; retain Safari 15 compatibility.
+
+            **Upgrade**
+            - Existing local data is migrated automatically using three additive SQLite migrations. No manual reset is required.
+            - Validation: 599 Rust tests passed, 2 graphical-session tests skipped; frontend production build and lint passed.
 
             **Downloads**
             - macOS: `.dmg` for Apple Silicon only. Unsigned and not notarized; see the README for the security warning.

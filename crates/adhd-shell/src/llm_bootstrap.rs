@@ -78,7 +78,7 @@ impl AiRuntimeFactory for SettingsAiFactory {
                 return None;
             };
             match build_provider(profile) {
-                Ok(provider) => return Some(build_enhance_runtime(provider, &ctx.db, &today)),
+                Ok(provider) => return Some(build_enhance_runtime(provider, &ctx.db, &today, ctx.ai_authorization())),
                 Err(err) => {
                     // 配置含敏感值，只记录错误种类，不记录内容。
                     tracing::warn!(
@@ -95,7 +95,7 @@ impl AiRuntimeFactory for SettingsAiFactory {
             return None;
         }
         let provider = build_from_env()?;
-        Some(build_enhance_runtime(provider, &ctx.db, &today))
+        Some(build_enhance_runtime(provider, &ctx.db, &today, ctx.ai_authorization()))
     }
 }
 
@@ -158,6 +158,7 @@ pub fn build_enhance_runtime(
     provider: Arc<dyn LlmProvider>,
     db: &DbClient,
     today: &str,
+    authorization: crate::app_context::AiAuthorization,
 ) -> Arc<dyn AiRuntime> {
     let used_today = db
         .read(|conn| adhd_store::repo::ai::usage_today(conn, today))
@@ -171,6 +172,7 @@ pub fn build_enhance_runtime(
         });
     let provider_id = provider.name().to_string();
     let runtime = ProviderRuntime::with_usage(provider, used_today, today)
+        .with_authorization(authorization)
         .with_usage_sink(Arc::new(DbUsageSink {
             db: db.clone(),
             provider_id,

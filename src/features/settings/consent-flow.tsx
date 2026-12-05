@@ -1,3 +1,4 @@
+import { useDataGuard } from "../../store/data.store";
 import { ShieldCheck } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -30,13 +31,14 @@ export function ConsentFlow({
   embedded = false,
   className,
 }: ConsentFlowProps) {
+  const isCurrent = useDataGuard();
   const copy = CONSENT_COPY[consentId];
   const consentVersion = useSettingsStore((state) => state.consentVersion);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function decide(nextGranted: boolean): Promise<void> {
-    if (busy) return;
+    if (!isCurrent() || busy) return;
     // 版本只认后端下发的；拿不到就别发请求——发一个猜的版本只会换来 E001，
     // 用户看到的却是「同意失败」，比不动更让人困惑。
     if (!consentVersion) {
@@ -47,12 +49,14 @@ export function ConsentFlow({
     setError(null);
     try {
       const state = await ipc.consentSet(consentId, consentVersion, nextGranted);
+      if (!isCurrent()) return;
       useSettingsStore.getState().applyConsent(state);
       onDecided(nextGranted);
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 
@@ -122,6 +126,7 @@ export function ConsentFlow({
 
 /** 全局同意弹层：任何命令返回 E010 时由 Providers 打开。 */
 export function ConsentDialog() {
+  const isCurrent = useDataGuard();
   const prompt = useUiStore((state) => state.consentPrompt);
   const close = useUiStore((state) => state.closeConsent);
   const consents = useSettingsStore((state) => state.consents);
@@ -140,6 +145,7 @@ export function ConsentDialog() {
         consentId={prompt.consentId}
         granted={consents[prompt.consentId]?.granted ?? null}
         onDecided={(granted) => {
+          if (!isCurrent() || useUiStore.getState().consentPrompt !== prompt) return;
           prompt.onDecided?.(granted);
           close();
           useUiStore

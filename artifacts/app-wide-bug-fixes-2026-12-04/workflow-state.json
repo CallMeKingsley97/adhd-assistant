@@ -1,0 +1,2591 @@
+{
+  "version": "1.3",
+  "task_id": "APP-WIDE-BUG-FIXES-2026-12-04",
+  "task_slug": "app-wide-bug-fixes-2026-12-04",
+  "run_mode": "manual",
+  "runtime_mode": "ide",
+  "size_class": "large",
+  "current_stage": "summary",
+  "last_event": "workflow_completed",
+  "next_target": "main",
+  "last_error": null,
+  "workspace_root": "/Users/kingsley/Documents/code/rust/adhd-assistant",
+  "artifacts_dir": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04",
+  "created_at": "2026-12-04T05:06:17.259593+00:00",
+  "updated_at": "2026-12-04T21:08:03+0000",
+  "project_config": {
+    "name": "ADHD Rescue P0/P1 bug fixes",
+    "default_branch": "main",
+    "coding_standards": "Rust + TypeScript；按优先级逐个修复；每个 bug 独立验证；保持已有用户改动；不得批量绕过验证"
+  },
+  "stages": {
+    "SOLO": {
+      "status": "skipped",
+      "executor": "solo-developer",
+      "description": "单 agent 全流程（仅当 size_class==small 时启用，否则保持 skipped）",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "TASK-01": {
+      "status": "completed",
+      "executor": "main",
+      "description": "需求分析 + superpowers:brainstorming 澄清",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/01-requirement/requirement-report.md",
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": "2026-12-04T05:06:17.259593+00:00",
+      "self_check": "用户已明确授权按优先级逐个修复，当前从 P0 BUG-001 开始；审查报告提供已确认范围和证据。"
+    },
+    "TASK-02": {
+      "status": "completed",
+      "executor": "architect",
+      "description": "为 BUG-003 设计清空数据后立即清除旧 AI runtime/provider 的单 bug 修复。",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/bug-024-candidate-integration.md",
+      "artifact_http": null,
+      "execution_plan_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/execution-plan.md",
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-12-04T07:44:44.425950+00:00",
+      "completed_at": "2026-12-04T19:56:26.798059+00:00",
+      "self_check": "BUG-004授权epoch方案通过，覆盖增强/规划、队列/重试/发送前后、撤回/关闭/清库触发和在途边界。",
+      "updated_at": "2026-12-04T19:56:26.798059+00:00",
+      "note": "E∪S与统一排序、selected校验/批量快照、草稿合并锁定桶设计。"
+    },
+    "TASK-03": {
+      "status": "completed",
+      "executor": "developer",
+      "description": "BUG004复核回流：以短poll准入临界区串行化invalidate与provider实际启动，补TOCTOU回归。",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-024-change-report.md",
+      "artifact_http": null,
+      "parallel_tasks_summary": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-12-04T19:56:26.826785+00:00",
+      "completed_at": "2026-12-04T20:27:45.559725+00:00",
+      "self_check": "BUG-003仅 privacy.rs；privacy测试4 passed；git diff --check通过；在途Arc明确留给BUG-004。",
+      "updated_at": "2026-12-04T20:27:45.559725+00:00",
+      "note": "domain9/shell25/prompt13/validator10/前端43/Safari27、types/check/lint/diff通过，6文件互斥实施汇总。"
+    },
+    "CODE-REVIEW": {
+      "status": "completed",
+      "executor": "code-reviewer",
+      "description": "BUG004独立复核，重点校验最后epoch检查与UsageSink/provider之间的竞态，未通过不得进入BUG005。",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-024-review-report.md",
+      "artifact_http": null,
+      "review_result": "passed",
+      "review_comment": "P0：epoch检查与UsageSink/provider首次poll非原子，撤回返回后仍可首发。",
+      "retry_count": 0,
+      "started_at": "2026-12-04T20:27:45.588665+00:00",
+      "completed_at": "2026-12-04T20:35:32.208045+00:00",
+      "self_check": "白名单和错误后置清槽路径通过。",
+      "updated_at": "2026-12-04T20:35:32.208045+00:00",
+      "note": "PASSED，六文件P0/P1/P2均0；权威集合/快照/锁定合并/容量/020021/Safari通过。"
+    },
+    "TASK-04": {
+      "status": "completed",
+      "executor": "test-engineer",
+      "description": "24项逐项闭环后的整体回归",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/final-regression-report.md",
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-12-04T20:41:17.349462+00:00",
+      "completed_at": "2026-12-04T21:01:13.350192+00:00",
+      "self_check": "workspace599通过/0失败/2图形测试ignored，生产构建/full lint/diff通过；沙箱本机TCP环境失败已escalated复跑关闭。",
+      "updated_at": "2026-12-04T20:40:55.377340+00:00",
+      "note": "六文件diff/两patch反向/Safari27实测、全部域路由prompt与前端证据核对通过，24项闭环。"
+    },
+    "TASK-05": {
+      "status": "completed",
+      "executor": "knowledge-engineer",
+      "description": "知识沉淀",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/knowledge/app-wide-bug-fixes-2026-12-04.md",
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-12-04T21:01:13.350192+00:00",
+      "completed_at": "2026-12-04T21:05:29.549892+00:00",
+      "self_check": null
+    }
+  },
+  "decisions": [
+    {
+      "kind": "user_authorization",
+      "stage": "TASK-01",
+      "reason": "用户明确要求“按照优先级，挨个进行修复”，并在主线程说明从 5 个 P0 开始，当前首项为 BUG-001。"
+    },
+    {
+      "kind": "source_scope",
+      "stage": "TASK-01",
+      "reason": "输入证据使用原审查产物 artifacts/app-wide-bug-review-2026-12-04/03-code/bug-review-report.md；本轮先处理 BUG-001，其他问题保持待处理，不提前改动。"
+    },
+    {
+      "kind": "workflow_adaptation",
+      "stage": "TASK-01",
+      "reason": "修复流程按单 bug 循环：TASK-02设计→TASK-03实现→CODE-REVIEW复核→TASK-04针对性验证；不将全部24项合并实现。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-02",
+      "role": "architect",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug001_design",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-02",
+      "role": "architect",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug001_design",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/bug001_implementation",
+      "tool": "functions.collaboration__spawn_agent",
+      "files_whitelist": [
+        "crates/adhd-store/src/crypto.rs",
+        "artifacts/app-wide-bug-fixes-2026-12-04/03-code/change-report.md"
+      ]
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/bug001_implementation",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug001_review",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-04",
+      "role": "test-engineer",
+      "agent_type": "explorer",
+      "agent_id": "/root/review_validation",
+      "tool": "functions.collaboration__followup_task"
+    },
+    {
+      "kind": "bug_completed",
+      "stage": "BUG-001",
+      "reason": "BUG-001实现、独立复核和针对性验证完成；无P0/P1/P2遗留。进入下一个最高优先级BUG-002。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-02",
+      "role": "architect",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug002_design",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/bug002_implementation",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "scope_correction",
+      "stage": "TASK-03",
+      "reason": "实现过程中发现10个无关adhd-intelligence文件格式差异，已恢复到基线；仅保留BUG-002 crisis.rs与已完成BUG-001 crypto.rs应用差异。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug002_review",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-04",
+      "role": "test-engineer",
+      "agent_type": "explorer",
+      "agent_id": "/root/review_validation",
+      "tool": "functions.collaboration__followup_task"
+    },
+    {
+      "kind": "bug_completed",
+      "stage": "BUG-002",
+      "reason": "BUG-002实现、独立复核和针对性验证完成；危机模块19项通过，进入下一个最高优先级BUG-003。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-02",
+      "role": "architect",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug003_design",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/bug003_implementation",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug003_review",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-02",
+      "role": "architect",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug004_design",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "scope_and_order_correction",
+      "stage": "BUG-004",
+      "reason": "P0共5项；BUG-004并非最后P0，随后仍有BUG-005脱敏；全部24项按BUG编号顺序持续修复，用户“继续”不缩小范围。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_id": "/root/bug004_review"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-004",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "准入poll门与invalidate同锁，未准入refund，已准入锁外usage；ai_runtime21通过。",
+      "at": "2026-12-04T07:38:53.448594+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-004",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "修正后独立复核，尚未标记BUG004完成。",
+      "at": "2026-12-04T07:38:53.475625+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-004",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "修正版PASSED，CR-004-01关闭；准入poll共享短锁，21/185测试记录核对通过。",
+      "at": "2026-12-04T07:40:30.020812+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-004",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "运行AI runtime、shell全量、check、diff边界后完成。",
+      "at": "2026-12-04T07:40:30.055792+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-004",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "AI runtime21、shell188、shell全目标check、diff和累计白名单边界通过。",
+      "at": "2026-12-04T07:41:57.579455+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-02",
+      "status": "in_progress",
+      "note": "采用remaining-fix-plan已准备BUG005单文件设计，正在核查现有源码边界。",
+      "at": "2026-12-04T07:44:44.425950+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "单文件sanitize.rs显式数字边界，保护15/18位完整片段，保持phone兼容。",
+      "at": "2026-12-04T07:44:44.453178+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "developer实现并运行最窄脱敏回归；其他BUG仍pending。",
+      "at": "2026-12-04T07:44:44.479117+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "sanitize11pass，check通过；完整数字边界+中文/Xx/多号码/long-id回归。",
+      "at": "2026-12-04T07:58:20.808744+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立reviewer仅复核本项脱敏，不扩展。",
+      "at": "2026-12-04T07:58:20.834865+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，0个P0/P1/P2，完整候选和phone兼容通过。",
+      "at": "2026-12-04T08:00:38.892552+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "已有开发/主线sanitize11测试和all-target check通过，不重复无必要检查。",
+      "at": "2026-12-04T08:00:38.921114+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "sanitize11pass、check和diff通过，5个P0全部完成。",
+      "at": "2026-12-04T08:00:59.955162+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-006",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "采用已准备单事务完成step/task并派生plan完成状态方案。",
+      "at": "2026-12-04T08:00:59.987262+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-006",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "严格从第一个P1 BUG006开始，不并行实现。",
+      "at": "2026-12-04T08:01:00.019501+00:00"
+    },
+    {
+      "kind": "agent_stream_recovery",
+      "bug": "BUG-006",
+      "reason": "原developer流断开且BUG006尚无源码变更；新fresh-context worker /root/fix006继续，不重复前项。"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-006",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "store sessions14/plans2、shellsession12、shellcheck/typecheck/mock对照通过；累计15白名单源文件。",
+      "at": "2026-12-04T08:42:23.759222+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-006",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立审查finish事务与step/task/plan/mock契约。",
+      "at": "2026-12-04T08:42:23.787831+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-006",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "独立PASSED，事务/完成/幂等/plan快照/mock契约通过。",
+      "at": "2026-12-04T08:53:13.137518+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-006",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "开发实际验证已通过，无新改动不重复。",
+      "at": "2026-12-04T08:53:13.166736+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-006",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "针对性tests/check/typecheck/mock通过。",
+      "at": "2026-12-04T08:53:13.214057+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-007",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "本地日边界统一半开范围，POS/NEG offset和DST验证。",
+      "at": "2026-12-04T08:53:13.240342+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-007",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "仅实现本地日期evidence/review/time边界。",
+      "at": "2026-12-04T08:53:13.266976+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-007",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "helper3/evidence5/review10/time17/export4、check/diff通过，unix隔离TZ覆盖POS/NEG、23/25h和缺失午夜/整日。",
+      "at": "2026-12-04T09:06:33.062558+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-007",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "复核本地范围/往返边界/所有证据路径和Windows测试兼容。",
+      "at": "2026-12-04T09:06:33.089430+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-007",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，0P0/P1/P2，5类query和DST/Unix/Windows边界通过。",
+      "at": "2026-12-04T09:10:36.303383+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-007",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "采用已实际运行的隔离时区和相关crate验证，review后无新增源差异。",
+      "at": "2026-12-04T09:10:36.331810+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-007",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "相关测试/check/隔离TZ通过。",
+      "at": "2026-12-04T09:10:36.379872+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-008",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "独立paused_at追加migration，暂停后extend不改锚，旧记录保守fallback。",
+      "at": "2026-12-04T09:10:36.406103+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-008",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "只处理多次暂停时间轴真实终点。",
+      "at": "2026-12-04T09:10:36.432493+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-008",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "migration6/sessions17/time19/check通过；独立paused_at与旧NULL fallback保留query-day契约。",
+      "at": "2026-12-04T09:21:33.456392+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-008",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "核查迁移append/锚的PauseResumeExtend/legacy/跨午夜裁剪。",
+      "at": "2026-12-04T09:21:33.483784+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-008",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，独立暂停锚/append迁移/legacy/crossday契约通过。",
+      "at": "2026-12-04T09:25:50.372097+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-008",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "采用开发已执行迁移6/session17/time19/check，review后未改source。",
+      "at": "2026-12-04T09:25:50.405721+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-008",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "迁移/session/time/check通过。",
+      "at": "2026-12-04T09:25:50.455640+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-009",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "Starting停止在同事务零actual/零evidence，不影响Completed及Running正常结束。",
+      "at": "2026-12-04T09:25:50.481943+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-009",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "实现缓冲取消真实语义与mock一致。",
+      "at": "2026-12-04T09:25:50.508373+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-009",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "sessions21/shellsession14/check/typecheck/mock对照通过，buffer cancelled=0 sec/0 evidence。",
+      "at": "2026-12-04T09:37:01.727335+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-009",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立审查取消与正常结束边界、幂等、恢复状态和权威时间。",
+      "at": "2026-12-04T09:37:01.754331+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-009",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，取消/正常/完成边界、幂等、事务与mock通过。",
+      "at": "2026-12-04T09:41:26.236615+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-009",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式验证角色核对既有实际检查，无新增source不重复同组测试。",
+      "at": "2026-12-04T09:41:26.264837+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-009",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "正式test-engineer核对实测与review，diff0；无新source不重复tests，009完成。",
+      "at": "2026-12-04T09:46:10.774905+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "兼容复核确认ASCII候选丢失原Unicode Nd能力，优先修复P0回归再010。",
+      "at": "2026-12-04T09:47:27.474742+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "新Unicode回归修复前4fail，修复后sanitize16pass；chars/Nd边界与完整fragments保持。",
+      "at": "2026-12-04T09:53:46.192765+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立补核Unicode保护回归关闭。",
+      "at": "2026-12-04T09:53:46.223902+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "CR005-C01 Unicode隐私回归已关闭，PASSED，无新增问题。",
+      "at": "2026-12-04T09:59:54.759426+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式validator核对修前4fail/修后16pass及兼容回归。",
+      "at": "2026-12-04T09:59:54.788501+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-005",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "Unicode隐私兼容回归关闭，16sanitize tests/check通过。",
+      "at": "2026-12-04T10:03:48.712270+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-010",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "持久专用checkpoint+bootstrap同步freeze；不信任离线wall差。",
+      "at": "2026-12-04T10:03:48.741313+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-010",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "只实现重启冻结到最近可信运行检查点。",
+      "at": "2026-12-04T10:03:48.767471+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-010",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "migration8/session24/crash8/scheduler11，store/shell/tauri check通过，迟到snapshot guard。",
+      "at": "2026-12-04T11:24:04.486315+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-010",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "复核启动屏障、可信cp、迁移、状态/基数guard与离线不累计。",
+      "at": "2026-12-04T11:24:04.515153+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-010",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，启动屏障/迟到保护/cp与迁移通过；013处理mono与CP墙钟排序联动。",
+      "at": "2026-12-04T11:27:48.004211+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-010",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式tester核对持久fileDB重开与各模块实际验证。",
+      "at": "2026-12-04T11:27:48.033812+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-010",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "持久恢复/迁移/CPguard实测通过，正式tester核对appendSQL与差异。",
+      "at": "2026-12-04T11:32:04.133691+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-011",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "导出专用evidence.list_all无日期/数量截断，保持现有JSON/Markdown两种，不新增CSV。",
+      "at": "2026-12-04T11:32:04.162308+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-011",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "只修全部导出遗漏一年以前证据。",
+      "at": "2026-12-04T11:32:04.189400+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-011",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "evidence5/export6/check通过，205条含800天前与future，两格式/敏感开关完整。",
+      "at": "2026-12-04T11:36:15.693452+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-011",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立复核无日期/数量截断与敏感两态/普通账本边界。",
+      "at": "2026-12-04T11:36:15.721829+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-011",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，全量证据/两格式敏感开关/普通账本边界通过。",
+      "at": "2026-12-04T11:41:25.338879+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-011",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式validator核对205条长期记录fixture与实测。",
+      "at": "2026-12-04T11:41:25.367195+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-011",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "完整长期证据导出与敏感开关实测核对通过。",
+      "at": "2026-12-04T11:43:44.280932+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-012",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "基于monotonic 45min reminder，双开关/重复抑制/休眠最多一次。",
+      "at": "2026-12-04T11:43:44.308632+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-012",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "实现已承诺久坐提醒，不扩日终功能。",
+      "at": "2026-12-04T11:43:44.335344+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-012",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "scheduler16/settings15/check通过，45min双gate共享mono锚与实际loop入口。",
+      "at": "2026-12-04T11:53:43.673077+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-012",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "核对threshold、失败不spam、快速off/on和并发clone单发。",
+      "at": "2026-12-04T11:53:43.703440+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-012",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，共享提醒准入/双gate/millisecond45min/失败Err不spam。",
+      "at": "2026-12-04T11:56:32.076369+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-012",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式验证核对scheduler16/settings15/check及实际loop测试。",
+      "at": "2026-12-04T11:56:32.103886+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-012",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "scheduler16/settings15/check通过，正式tester核对loop/阈值/不spam。",
+      "at": "2026-12-04T11:58:55.200724+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-013",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "共享SessionOps短锁+monoAnchor、CP按elapsed采样与段owner新迁移、starting前端权威tick。",
+      "at": "2026-12-04T11:58:55.229035+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-013",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "只实现单调计时与检查点兼容，保持累计已完成修复。",
+      "at": "2026-12-04T11:58:55.256049+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-013",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "mono19session/CP8/clock2/context4/scheduler17/time19/migrate9、check/typecheck/lint/SSRstore通过。",
+      "at": "2026-12-04T12:16:20.599625+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-013",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立复核mono锁/owner/timeout/CProllback及graceguard，旧finished心跳留后018合流。",
+      "at": "2026-12-04T12:16:20.628085+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-013",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，mono/SessionOps/CPowner/rollback/timeout/graceguard通过。",
+      "at": "2026-12-04T12:24:56.696742+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-013",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式validator核对各窄tests及SSRstore回归/新增0004。",
+      "at": "2026-12-04T12:24:56.724564+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-013",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "mono/owner/timeout/SSR实测核对通过，0004append/diff0。",
+      "at": "2026-12-04T12:28:58.690657+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-014",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "规则L2/L3足量阶段动作且不重复，保留特定动词和结尾收尾。",
+      "at": "2026-12-04T12:28:58.720699+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-014",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "仅breaker规则有效步数修复。",
+      "at": "2026-12-04T12:28:58.756577+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-014",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "breaker22pass/check，L2 5-6/L3 8-10，阶段唯一/communicate顺序/60字截断通过。",
+      "at": "2026-12-04T12:39:06.641167+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-014",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "代表性规则质量及步数/长度/schema/动作保留独立复核。",
+      "at": "2026-12-04T12:39:06.669163+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-014",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，实际steps下上限/unique/语义/长title字段通过。",
+      "at": "2026-12-04T12:41:44.460350+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-014",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式test角色核对breaker22+check，review后无源码变更。",
+      "at": "2026-12-04T12:41:44.488289+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-014",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "breaker22/check/diff，通过有效阶段规则回归。",
+      "at": "2026-12-04T12:45:19.424770+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-015",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "成功交接才reset已消费捕获结果和原生高度，失败保留。",
+      "at": "2026-12-04T12:45:19.461206+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-015",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "只修capture交接后复位并验证连续捕获。",
+      "at": "2026-12-04T12:45:19.489807+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-015",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "types/eslint/diff与15实际TSX处理器场景通过，成功复位/失败重试锁。",
+      "at": "2026-12-04T12:53:52.728574+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-015",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "复核成功handoff边界、失败保留/session不二次start/草稿。",
+      "at": "2026-12-04T12:53:52.757629+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-015",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，成功reset/失败保留/sync锁和草稿原语义通过。",
+      "at": "2026-12-04T13:00:35.172203+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-015",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式validator核对15production handler scenarios与native helper stub。",
+      "at": "2026-12-04T13:00:35.213805+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-015",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "production handlers15场景、type/lint/diff核对通过。",
+      "at": "2026-12-04T13:04:12.043319+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "完整既有plan items+新增候选去重、水合失败零写入、显式取消才删除。",
+      "at": "2026-12-04T13:04:12.072442+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "仅实现计划编辑保留全部已有安排。",
+      "at": "2026-12-04T13:04:12.099275+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "完整既有plan、水合失败零写入、minbucket/order保持、type/lint+11handlers回归通过。",
+      "at": "2026-12-04T13:11:29.559730+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立核对完整编辑集合、max30和fetchobsolete/失败边界。",
+      "at": "2026-12-04T13:11:29.587873+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "复核P0/P1=0，补P2前端30项提示与保存guard，避免无谓后端拒绝。",
+      "at": "2026-12-04T13:19:22.152610+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "P2上限提示/保存guard补齐，15handlers/type/lint/diff通过。",
+      "at": "2026-12-04T13:31:03.341816+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "极小增量复核上限预校验并保持历史集合。",
+      "at": "2026-12-04T13:31:03.369858+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "P2关闭，完整编辑与30项提示通过，15handlers保持。",
+      "at": "2026-12-04T13:35:36.565800+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式validator核对基础11+增量15 production handler cases与type/lint。",
+      "at": "2026-12-04T13:35:36.595712+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-016",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "完整集合与max30增量handlers15/type/lint/diff核对通过。",
+      "at": "2026-12-04T13:39:17.327317+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "各业务状态分页+fmtcursor稳定、引用按id水合，mock同游标契约。",
+      "at": "2026-12-04T13:39:17.368616+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "只实现完整任务镜像/引用补齐，不提前data清除generation。",
+      "at": "2026-12-04T13:39:17.397712+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "4status405分页+450终态/ID与竞态16、入口6、16handlers15、009mock/type/lint/diff通过。",
+      "at": "2026-12-04T13:51:40.510878+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "核对分页cursor格式、reference水合/删除/late response与complete snapshot原子写。",
+      "at": "2026-12-04T13:51:40.544705+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "review发现pending ensure→new refresh empty→oldget插入缺席task竞态，需修闭合。",
+      "at": "2026-12-04T13:57:13.874932+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "CR01701修复，inflightref开始注册/E002墓碑；21storecases/types/lint/diffpass。",
+      "at": "2026-12-04T14:04:36.868255+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "增量复核pendingensure缺席/terminal/新合法refs。",
+      "at": "2026-12-04T14:04:36.895804+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "CR01701关闭PASSED，21storecases/6entry/旧016+009保持。",
+      "at": "2026-12-04T14:11:24.324224+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式validator核对回流21定向cases与类型lint。",
+      "at": "2026-12-04T14:11:24.353635+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-017",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "回修21store+6entry，types/lint/diff核对通过。",
+      "at": "2026-12-04T14:15:56.468875+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-018",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "expectedActiveId原子切段+SessionOps事务/事件新IDhydrate/oldfinish保护设计。",
+      "at": "2026-12-04T14:15:56.503917+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-018",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "实施原子卡点会话切换，保留普通start冲突行为。",
+      "at": "2026-12-04T14:15:56.532275+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-018",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "store27/shell25/scheduler18、tauri/shellcheck/type/lint、前端19/mock7/旧006009通过。",
+      "at": "2026-12-04T14:33:16.486524+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-018",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "expected单事务、mono锚失败回滚、最终事件/newIDhydrate/oldfinish保护独立复核。",
+      "at": "2026-12-04T14:33:16.514989+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-018",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，原子切段/错误回滚/事件新旧ID/镜像和IPC兼容通过。",
+      "at": "2026-12-04T14:42:38.262344+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-018",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式tester核对9文件原子回归/类型lint/TAURIcheck事实。",
+      "at": "2026-12-04T14:42:38.291215+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-018",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "原子切段与事件/镜像实测核对通过。",
+      "at": "2026-12-04T14:47:24.108655+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "以sampledWall+remaining计算ETA，暂停无固定deadline，跨日从sample起算。",
+      "at": "2026-12-04T14:47:24.140067+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "只修权威剩余时间显示ETA与tick采样字段。",
+      "at": "2026-12-04T14:47:24.179792+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "ETA15/018回归19/type/lint，samplewall+remaining与延迟hydrate取样配对通过。",
+      "at": "2026-12-04T14:54:00.516172+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立校验sample与tick配对/paused/latehydrate/newID不漂移。",
+      "at": "2026-12-04T14:54:00.545480+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "review P1 hydrationDBbase非live实际，不能Date.now配权威ETA，需首次tick前sample null。",
+      "at": "2026-12-04T15:02:20.805680+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "CR01901修正hydrate/无sampleextend不ETA，resume保live；20SSRstorecases/typeslintdiff通过。",
+      "at": "2026-12-04T15:12:06.868764+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "增量独立复核sample可信边界。",
+      "at": "2026-12-04T15:12:06.897855+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "CR01901关闭PASSED，base与live样本区分；20回归通过。",
+      "at": "2026-12-04T15:16:18.394606+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式validator核对20SSRstore与018回归19、type/lint。",
+      "at": "2026-12-04T15:16:18.424831+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-019",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "20ETA场景与CR回修/018回归type/lint/diff核对通过。",
+      "at": "2026-12-04T15:20:13.623788+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-020",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "data世代/centralIPC stale拒收+storecatch和handler副作用guard、删除豁免、businesskey重建。",
+      "at": "2026-12-04T15:20:13.655716+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-020",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "只实现删除后UI旧快照清除和旧回包失效，不改服务端取消协议。",
+      "at": "2026-12-04T15:20:13.688980+00:00"
+    },
+    {
+      "kind": "agent_recovery",
+      "bug": "BUG-020",
+      "reason": "原fix020线程25分钟无新增产物已中断；同bug分派互斥core与componentguard两条实现，不并行其他bug。",
+      "agents": [
+        "/root/fix020_core",
+        "/root/fix020_guards"
+      ]
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-020",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "core38+guards34+earlyAI11、typeslintdiff通过，互斥实现合并。",
+      "at": "2026-12-04T18:54:14.337307+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-020",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立审查gen/clear/key、stale错误副作用、delete豁免与earlyeventbuffer。",
+      "at": "2026-12-04T18:54:14.365740+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-020",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，CR02001 Safari15 fallback生产模块兼容用例通过；data/guards/earlyevents闭合。",
+      "at": "2026-12-04T19:06:44.221867+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-020",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式验证核对core38/guards34/early11与Safari兼容用例。",
+      "at": "2026-12-04T19:06:44.305206+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-020",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "core38/handlers34/early11及Safari15兼容核对通过，正式验证收尾。",
+      "at": "2026-12-04T19:10:21.272693+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "沿用已完成的calendar本地日历/目标日绑定/跨日引用释放设计。",
+      "at": "2026-12-04T19:10:28.146608+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "实现本地午夜/focus恢复校历与目标日期异步拒收、昨日plan引用释放。",
+      "at": "2026-12-04T19:10:34.146170+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "bug": "BUG-021",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/fix021",
+      "at": "2026-12-04T19:11:17.886131+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "55生产模块/handler场景、types/七文件lint/diff通过，独立差异与脚本落盘。",
+      "at": "2026-12-04T19:24:16.872977+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立复核calendar目标日拒收与plan owner释放、020017兼容。",
+      "at": "2026-12-04T19:24:23.332312+00:00"
+    },
+    {
+      "kind": "codex_agent_dispatched",
+      "bug": "BUG-021",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_id": "/root/ui_final_reviewer",
+      "at": "2026-12-04T19:24:41.168946+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "CODE-REVIEW",
+      "status": "failed",
+      "note": "CR02101 P1：Providers及页面身份/guard缺calendar revision，ABA批处理漏重载和旧回调放行。",
+      "at": "2026-12-04T19:28:04.672634+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "回修CR02101：revision贯穿Providers依赖/页面key/handler守卫，补React批处理ABA场景。",
+      "at": "2026-12-04T19:28:11.841883+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "CR02101回修，revision贯穿依赖/key/guard；78场景/types/lint/diff通过。",
+      "at": "2026-12-04T19:31:44.521516+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "CR02101修复后复核revision全链路与78增量场景。",
+      "at": "2026-12-04T19:31:50.973064+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，CR02101关闭，revision依赖/key/guard和78场景通过。",
+      "at": "2026-12-04T19:33:11.649721+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式验证核对78生产场景/回修审查证据与最终差异。",
+      "at": "2026-12-04T19:33:18.090939+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-021",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "78场景证据核对/反向patch与diff检查通过，CR02101关闭。",
+      "at": "2026-12-04T19:34:54.043955+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-022",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "begin/regenerate同步BreakdownStart，异步规则结果复用；局部类型收紧。",
+      "at": "2026-12-04T19:35:01.326653+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-022",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "修正mock返回对象契约与schedule规则结果复用，验证取消/快速再生成关联。",
+      "at": "2026-12-04T19:35:07.857804+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "bug": "BUG-022",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/fix022",
+      "at": "2026-12-04T19:35:32.397605+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-022",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "mock与面板handler10场景，旧源码负对照失败，types/lint/diff通过。",
+      "at": "2026-12-04T19:39:44.335652+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-022",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "复核局部BreakdownStart契约/schedule对象一致/取消与面板ID关联。",
+      "at": "2026-12-04T19:39:51.124306+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-022",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，无问题；BreakdownStart/规则复用/取消/面板ID保护闭合。",
+      "at": "2026-12-04T19:41:21.361827+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-022",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式核对10mock与handler场景和负对照/审查后差异。",
+      "at": "2026-12-04T19:41:27.597105+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-022",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "mock10与负对照证据/反向patch/diff通过，正式验证闭环。",
+      "at": "2026-12-04T19:42:33.334064+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-023",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "全窗settingsChanged同步/弹层权限分离/请求序号防陈旧覆盖；先核验020共同修复。",
+      "at": "2026-12-04T19:42:40.642576+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-023",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "核验已实现全窗监听与设置序号，修复剩余并发回包问题并验证轻量窗权限/外观。",
+      "at": "2026-12-04T19:42:47.095062+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "bug": "BUG-023",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/fix023",
+      "at": "2026-12-04T19:43:07.088197+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-023",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "settings patch并发权威重读；28场景/负对照/types/lint/diff通过。",
+      "at": "2026-12-04T19:49:11.057799+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-023",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "复核settings patch竞争重读、data世代、Providers既有权限同步。",
+      "at": "2026-12-04T19:49:11.087900+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-023",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，无P0/P1；patch竞争权威重读/世代和Providers权限边界通过。",
+      "at": "2026-12-04T19:53:57.292364+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-023",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式核对28场景、负对照及最终审查证据。",
+      "at": "2026-12-04T19:53:57.323717+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-023",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "28场景/负对照与reverse/diff核对通过，正式验证闭环。",
+      "at": "2026-12-04T19:56:07.391697+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-024",
+      "stage": "TASK-02",
+      "status": "completed",
+      "note": "E∪S与统一排序、selected校验/批量快照、草稿合并锁定桶设计。",
+      "at": "2026-12-04T19:56:26.798059+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-024",
+      "stage": "TASK-03",
+      "status": "in_progress",
+      "note": "实现服务端候选/selected权威校验，前端与mock统一排序并合并保留旧计划。",
+      "at": "2026-12-04T19:56:26.826785+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "bug": "BUG-024",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/fix024_backend",
+      "scope": "domain/routes",
+      "at": "2026-12-04T19:58:15.918799+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "bug": "BUG-024",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/fix024_frontend",
+      "scope": "tsx/mock",
+      "at": "2026-12-04T19:58:15.918853+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "bug": "BUG-024",
+      "stage": "TASK-03",
+      "role": "developer",
+      "agent_type": "worker",
+      "agent_id": "/root/fix024_prompt",
+      "scope": "prompt",
+      "at": "2026-12-04T19:58:15.918854+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-024",
+      "stage": "TASK-03",
+      "status": "completed",
+      "note": "domain9/shell25/prompt13/validator10/前端43/Safari27、types/check/lint/diff通过，6文件互斥实施汇总。",
+      "at": "2026-12-04T20:27:45.559725+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-024",
+      "stage": "CODE-REVIEW",
+      "status": "in_progress",
+      "note": "独立复核前后端候选/快照/草稿保留与上限、容量和旧回包保护。",
+      "at": "2026-12-04T20:27:45.588665+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "bug": "BUG-024",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/review024",
+      "at": "2026-12-04T20:28:10.683620+00:00"
+    },
+    {
+      "kind": "early_bug_index_reconciled",
+      "bugs": [
+        "BUG-001",
+        "BUG-002",
+        "BUG-003"
+      ],
+      "reason": "仅补齐BUG004开始采用的bug_fixes索引；保留早期decisions和全部报告，不伪造时间或缺失设计/实现产物。",
+      "at": "2026-12-04T20:31:49.861193+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-024",
+      "stage": "CODE-REVIEW",
+      "status": "completed",
+      "note": "PASSED，六文件P0/P1/P2均0；权威集合/快照/锁定合并/容量/020021/Safari通过。",
+      "at": "2026-12-04T20:35:32.208045+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-024",
+      "stage": "TASK-04",
+      "status": "in_progress",
+      "note": "正式验证核对后端域路由/提示词/前端mock及Safari兼容全部证据。",
+      "at": "2026-12-04T20:35:32.236603+00:00"
+    },
+    {
+      "kind": "single_bug_stage",
+      "bug": "BUG-024",
+      "stage": "TASK-04",
+      "status": "completed",
+      "note": "六文件diff/两patch反向/Safari27实测、全部域路由prompt与前端证据核对通过，24项闭环。",
+      "at": "2026-12-04T20:40:55.377340+00:00"
+    },
+    {
+      "kind": "final_regression_started",
+      "stage": "TASK-04",
+      "reason": "全部24项已独立闭环，执行累计源码的workspace tests/前端生产构建/full lint/diff，确认整体兼容。",
+      "at": "2026-12-04T20:41:17.349462+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-04",
+      "role": "test-engineer",
+      "agent_id": "/root/final_regression",
+      "reason": "原验证角色首轮sandbox本机bind失败后响应停滞，保留已有日志，fresh-context执行必需escalated复跑。",
+      "at": "2026-12-04T20:50:45.205174+00:00"
+    },
+    {
+      "kind": "final_regression_completed",
+      "stage": "TASK-04",
+      "passed": 599,
+      "failed": 0,
+      "ignored": 2,
+      "reason": "原命令完整日志通过；root额外quiet复跑结果一致，前端检查通过。",
+      "at": "2026-12-04T21:01:13.350192+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-05",
+      "role": "knowledge-engineer",
+      "agent_id": "/root/knowledge_final",
+      "at": "2026-12-04T21:02:03.803705+00:00"
+    },
+    {
+      "kind": "knowledge_completed",
+      "stage": "TASK-05",
+      "entries": 12,
+      "trace_links": 27,
+      "at": "2026-12-04T21:05:29.549892+00:00"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "summary",
+      "role": "leader",
+      "agent_id": "/root/leader_final",
+      "at": "2026-12-04T21:06:22.344928+00:00"
+    }
+  ],
+  "summary": {
+    "status": "completed",
+    "report_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/workflow-summary.md",
+    "completed_at": "2026-12-04T21:08:03+0000"
+  },
+  "bug_fixes": {
+    "BUG-004": {
+      "stages": {
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T07:38:53.448594+00:00",
+          "completed_at": "2026-12-04T07:38:53.448594+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-004-change-report.md",
+          "note": "准入poll门与invalidate同锁，未准入refund，已准入锁外usage；ai_runtime21通过。"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T07:40:30.020812+00:00",
+          "started_at": "2026-12-04T07:38:53.475625+00:00",
+          "note": "修正版PASSED，CR-004-01关闭；准入poll共享短锁，21/185测试记录核对通过。",
+          "completed_at": "2026-12-04T07:40:30.020812+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-004-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T07:41:57.579455+00:00",
+          "started_at": "2026-12-04T07:40:30.055792+00:00",
+          "note": "AI runtime21、shell188、shell全目标check、diff和累计白名单边界通过。",
+          "completed_at": "2026-12-04T07:41:57.579455+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-004-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T07:41:57.579455+00:00"
+    },
+    "BUG-005": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T07:44:44.453178+00:00",
+          "started_at": "2026-12-04T07:44:44.425950+00:00",
+          "note": "单文件sanitize.rs显式数字边界，保护15/18位完整片段，保持phone兼容。",
+          "completed_at": "2026-12-04T07:44:44.453178+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:53:46.192765+00:00",
+          "started_at": "2026-12-04T09:47:27.474742+00:00",
+          "note": "新Unicode回归修复前4fail，修复后sanitize16pass；chars/Nd边界与完整fragments保持。",
+          "completed_at": "2026-12-04T09:53:46.192765+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-005-unicode-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:59:54.759426+00:00",
+          "started_at": "2026-12-04T09:53:46.223902+00:00",
+          "note": "CR005-C01 Unicode隐私回归已关闭，PASSED，无新增问题。",
+          "completed_at": "2026-12-04T09:59:54.759426+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-005-unicode-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T10:03:48.712270+00:00",
+          "started_at": "2026-12-04T09:59:54.788501+00:00",
+          "note": "Unicode隐私兼容回归关闭，16sanitize tests/check通过。",
+          "completed_at": "2026-12-04T10:03:48.712270+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-005-unicode-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T10:03:48.712270+00:00"
+    },
+    "BUG-006": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T08:00:59.987262+00:00",
+          "completed_at": "2026-12-04T08:00:59.987262+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "采用已准备单事务完成step/task并派生plan完成状态方案。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T08:42:23.759222+00:00",
+          "started_at": "2026-12-04T08:01:00.019501+00:00",
+          "note": "store sessions14/plans2、shellsession12、shellcheck/typecheck/mock对照通过；累计15白名单源文件。",
+          "completed_at": "2026-12-04T08:42:23.759222+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-006-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T08:53:13.137518+00:00",
+          "started_at": "2026-12-04T08:42:23.787831+00:00",
+          "note": "独立PASSED，事务/完成/幂等/plan快照/mock契约通过。",
+          "completed_at": "2026-12-04T08:53:13.137518+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-006-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T08:53:13.214057+00:00",
+          "started_at": "2026-12-04T08:53:13.166736+00:00",
+          "note": "针对性tests/check/typecheck/mock通过。",
+          "completed_at": "2026-12-04T08:53:13.214057+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-006-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T08:53:13.214057+00:00"
+    },
+    "BUG-007": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T08:53:13.240342+00:00",
+          "completed_at": "2026-12-04T08:53:13.240342+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "本地日边界统一半开范围，POS/NEG offset和DST验证。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:06:33.062558+00:00",
+          "started_at": "2026-12-04T08:53:13.266976+00:00",
+          "note": "helper3/evidence5/review10/time17/export4、check/diff通过，unix隔离TZ覆盖POS/NEG、23/25h和缺失午夜/整日。",
+          "completed_at": "2026-12-04T09:06:33.062558+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-007-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:10:36.303383+00:00",
+          "started_at": "2026-12-04T09:06:33.089430+00:00",
+          "note": "PASSED，0P0/P1/P2，5类query和DST/Unix/Windows边界通过。",
+          "completed_at": "2026-12-04T09:10:36.303383+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-007-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:10:36.379872+00:00",
+          "started_at": "2026-12-04T09:10:36.331810+00:00",
+          "note": "相关测试/check/隔离TZ通过。",
+          "completed_at": "2026-12-04T09:10:36.379872+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-007-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T09:10:36.379872+00:00"
+    },
+    "BUG-008": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:10:36.406103+00:00",
+          "completed_at": "2026-12-04T09:10:36.406103+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "独立paused_at追加migration，暂停后extend不改锚，旧记录保守fallback。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:21:33.456392+00:00",
+          "started_at": "2026-12-04T09:10:36.432493+00:00",
+          "note": "migration6/sessions17/time19/check通过；独立paused_at与旧NULL fallback保留query-day契约。",
+          "completed_at": "2026-12-04T09:21:33.456392+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-008-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:25:50.372097+00:00",
+          "started_at": "2026-12-04T09:21:33.483784+00:00",
+          "note": "PASSED，独立暂停锚/append迁移/legacy/crossday契约通过。",
+          "completed_at": "2026-12-04T09:25:50.372097+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-008-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:25:50.455640+00:00",
+          "started_at": "2026-12-04T09:25:50.405721+00:00",
+          "note": "迁移/session/time/check通过。",
+          "completed_at": "2026-12-04T09:25:50.455640+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-008-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T09:25:50.455640+00:00"
+    },
+    "BUG-009": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:25:50.481943+00:00",
+          "completed_at": "2026-12-04T09:25:50.481943+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "Starting停止在同事务零actual/零evidence，不影响Completed及Running正常结束。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:37:01.727335+00:00",
+          "started_at": "2026-12-04T09:25:50.508373+00:00",
+          "note": "sessions21/shellsession14/check/typecheck/mock对照通过，buffer cancelled=0 sec/0 evidence。",
+          "completed_at": "2026-12-04T09:37:01.727335+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-009-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:41:26.236615+00:00",
+          "started_at": "2026-12-04T09:37:01.754331+00:00",
+          "note": "PASSED，取消/正常/完成边界、幂等、事务与mock通过。",
+          "completed_at": "2026-12-04T09:41:26.236615+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-009-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T09:46:10.774905+00:00",
+          "started_at": "2026-12-04T09:41:26.264837+00:00",
+          "note": "正式test-engineer核对实测与review，diff0；无新source不重复tests，009完成。",
+          "completed_at": "2026-12-04T09:46:10.774905+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-009-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T09:46:10.774905+00:00"
+    },
+    "BUG-010": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T10:03:48.741313+00:00",
+          "completed_at": "2026-12-04T10:03:48.741313+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "持久专用checkpoint+bootstrap同步freeze；不信任离线wall差。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:24:04.486315+00:00",
+          "started_at": "2026-12-04T10:03:48.767471+00:00",
+          "note": "migration8/session24/crash8/scheduler11，store/shell/tauri check通过，迟到snapshot guard。",
+          "completed_at": "2026-12-04T11:24:04.486315+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-010-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:27:48.004211+00:00",
+          "started_at": "2026-12-04T11:24:04.515153+00:00",
+          "note": "PASSED，启动屏障/迟到保护/cp与迁移通过；013处理mono与CP墙钟排序联动。",
+          "completed_at": "2026-12-04T11:27:48.004211+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-010-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:32:04.133691+00:00",
+          "started_at": "2026-12-04T11:27:48.033812+00:00",
+          "note": "持久恢复/迁移/CPguard实测通过，正式tester核对appendSQL与差异。",
+          "completed_at": "2026-12-04T11:32:04.133691+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-010-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T11:32:04.133691+00:00"
+    },
+    "BUG-011": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:32:04.162308+00:00",
+          "completed_at": "2026-12-04T11:32:04.162308+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "导出专用evidence.list_all无日期/数量截断，保持现有JSON/Markdown两种，不新增CSV。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:36:15.693452+00:00",
+          "started_at": "2026-12-04T11:32:04.189400+00:00",
+          "note": "evidence5/export6/check通过，205条含800天前与future，两格式/敏感开关完整。",
+          "completed_at": "2026-12-04T11:36:15.693452+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-011-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:41:25.338879+00:00",
+          "started_at": "2026-12-04T11:36:15.721829+00:00",
+          "note": "PASSED，全量证据/两格式敏感开关/普通账本边界通过。",
+          "completed_at": "2026-12-04T11:41:25.338879+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-011-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:43:44.280932+00:00",
+          "started_at": "2026-12-04T11:41:25.367195+00:00",
+          "note": "完整长期证据导出与敏感开关实测核对通过。",
+          "completed_at": "2026-12-04T11:43:44.280932+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-011-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T11:43:44.280932+00:00"
+    },
+    "BUG-012": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:43:44.308632+00:00",
+          "completed_at": "2026-12-04T11:43:44.308632+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "基于monotonic 45min reminder，双开关/重复抑制/休眠最多一次。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:53:43.673077+00:00",
+          "started_at": "2026-12-04T11:43:44.335344+00:00",
+          "note": "scheduler16/settings15/check通过，45min双gate共享mono锚与实际loop入口。",
+          "completed_at": "2026-12-04T11:53:43.673077+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-012-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:56:32.076369+00:00",
+          "started_at": "2026-12-04T11:53:43.703440+00:00",
+          "note": "PASSED，共享提醒准入/双gate/millisecond45min/失败Err不spam。",
+          "completed_at": "2026-12-04T11:56:32.076369+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-012-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:58:55.200724+00:00",
+          "started_at": "2026-12-04T11:56:32.103886+00:00",
+          "note": "scheduler16/settings15/check通过，正式tester核对loop/阈值/不spam。",
+          "completed_at": "2026-12-04T11:58:55.200724+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-012-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T11:58:55.200724+00:00"
+    },
+    "BUG-013": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T11:58:55.229035+00:00",
+          "completed_at": "2026-12-04T11:58:55.229035+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/bug-013-integration-design.md",
+          "note": "共享SessionOps短锁+monoAnchor、CP按elapsed采样与段owner新迁移、starting前端权威tick。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:16:20.599625+00:00",
+          "started_at": "2026-12-04T11:58:55.256049+00:00",
+          "note": "mono19session/CP8/clock2/context4/scheduler17/time19/migrate9、check/typecheck/lint/SSRstore通过。",
+          "completed_at": "2026-12-04T12:16:20.599625+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-013-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:24:56.696742+00:00",
+          "started_at": "2026-12-04T12:16:20.628085+00:00",
+          "note": "PASSED，mono/SessionOps/CPowner/rollback/timeout/graceguard通过。",
+          "completed_at": "2026-12-04T12:24:56.696742+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-013-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:28:58.690657+00:00",
+          "started_at": "2026-12-04T12:24:56.724564+00:00",
+          "note": "mono/owner/timeout/SSR实测核对通过，0004append/diff0。",
+          "completed_at": "2026-12-04T12:28:58.690657+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-013-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T12:28:58.690657+00:00"
+    },
+    "BUG-014": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:28:58.720699+00:00",
+          "completed_at": "2026-12-04T12:28:58.720699+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "规则L2/L3足量阶段动作且不重复，保留特定动词和结尾收尾。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:39:06.641167+00:00",
+          "started_at": "2026-12-04T12:28:58.756577+00:00",
+          "note": "breaker22pass/check，L2 5-6/L3 8-10，阶段唯一/communicate顺序/60字截断通过。",
+          "completed_at": "2026-12-04T12:39:06.641167+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-014-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:41:44.460350+00:00",
+          "started_at": "2026-12-04T12:39:06.669163+00:00",
+          "note": "PASSED，实际steps下上限/unique/语义/长title字段通过。",
+          "completed_at": "2026-12-04T12:41:44.460350+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-014-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:45:19.424770+00:00",
+          "started_at": "2026-12-04T12:41:44.488289+00:00",
+          "note": "breaker22/check/diff，通过有效阶段规则回归。",
+          "completed_at": "2026-12-04T12:45:19.424770+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-014-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T12:45:19.424770+00:00"
+    },
+    "BUG-015": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:45:19.461206+00:00",
+          "completed_at": "2026-12-04T12:45:19.461206+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "成功交接才reset已消费捕获结果和原生高度，失败保留。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T12:53:52.728574+00:00",
+          "started_at": "2026-12-04T12:45:19.489807+00:00",
+          "note": "types/eslint/diff与15实际TSX处理器场景通过，成功复位/失败重试锁。",
+          "completed_at": "2026-12-04T12:53:52.728574+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-015-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T13:00:35.172203+00:00",
+          "started_at": "2026-12-04T12:53:52.757629+00:00",
+          "note": "PASSED，成功reset/失败保留/sync锁和草稿原语义通过。",
+          "completed_at": "2026-12-04T13:00:35.172203+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-015-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T13:04:12.043319+00:00",
+          "started_at": "2026-12-04T13:00:35.213805+00:00",
+          "note": "production handlers15场景、type/lint/diff核对通过。",
+          "completed_at": "2026-12-04T13:04:12.043319+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-015-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T13:04:12.043319+00:00"
+    },
+    "BUG-016": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T13:04:12.072442+00:00",
+          "completed_at": "2026-12-04T13:04:12.072442+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "完整既有plan items+新增候选去重、水合失败零写入、显式取消才删除。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T13:31:03.341816+00:00",
+          "started_at": "2026-12-04T13:19:22.152610+00:00",
+          "note": "P2上限提示/保存guard补齐，15handlers/type/lint/diff通过。",
+          "completed_at": "2026-12-04T13:31:03.341816+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-016-limit-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T13:35:36.565800+00:00",
+          "started_at": "2026-12-04T13:31:03.369858+00:00",
+          "note": "P2关闭，完整编辑与30项提示通过，15handlers保持。",
+          "completed_at": "2026-12-04T13:35:36.565800+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-016-limit-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T13:39:17.327317+00:00",
+          "started_at": "2026-12-04T13:35:36.595712+00:00",
+          "note": "完整集合与max30增量handlers15/type/lint/diff核对通过。",
+          "completed_at": "2026-12-04T13:39:17.327317+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-016-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T13:39:17.327317+00:00"
+    },
+    "BUG-017": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T13:39:17.368616+00:00",
+          "completed_at": "2026-12-04T13:39:17.368616+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "各业务状态分页+fmtcursor稳定、引用按id水合，mock同游标契约。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T14:04:36.868255+00:00",
+          "started_at": "2026-12-04T13:57:13.874932+00:00",
+          "note": "CR01701修复，inflightref开始注册/E002墓碑；21storecases/types/lint/diffpass。",
+          "completed_at": "2026-12-04T14:04:36.868255+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-017-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T14:11:24.324224+00:00",
+          "started_at": "2026-12-04T14:04:36.895804+00:00",
+          "note": "CR01701关闭PASSED，21storecases/6entry/旧016+009保持。",
+          "completed_at": "2026-12-04T14:11:24.324224+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-017-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T14:15:56.468875+00:00",
+          "started_at": "2026-12-04T14:11:24.353635+00:00",
+          "note": "回修21store+6entry，types/lint/diff核对通过。",
+          "completed_at": "2026-12-04T14:15:56.468875+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-017-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T14:15:56.468875+00:00"
+    },
+    "BUG-018": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T14:15:56.503917+00:00",
+          "completed_at": "2026-12-04T14:15:56.503917+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/bug-018-session-switch-design.md",
+          "note": "expectedActiveId原子切段+SessionOps事务/事件新IDhydrate/oldfinish保护设计。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T14:33:16.486524+00:00",
+          "started_at": "2026-12-04T14:15:56.532275+00:00",
+          "note": "store27/shell25/scheduler18、tauri/shellcheck/type/lint、前端19/mock7/旧006009通过。",
+          "completed_at": "2026-12-04T14:33:16.486524+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-018-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T14:42:38.262344+00:00",
+          "started_at": "2026-12-04T14:33:16.514989+00:00",
+          "note": "PASSED，原子切段/错误回滚/事件新旧ID/镜像和IPC兼容通过。",
+          "completed_at": "2026-12-04T14:42:38.262344+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-018-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T14:47:24.108655+00:00",
+          "started_at": "2026-12-04T14:42:38.291215+00:00",
+          "note": "原子切段与事件/镜像实测核对通过。",
+          "completed_at": "2026-12-04T14:47:24.108655+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-018-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T14:47:24.108655+00:00"
+    },
+    "BUG-019": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T14:47:24.140067+00:00",
+          "completed_at": "2026-12-04T14:47:24.140067+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "以sampledWall+remaining计算ETA，暂停无固定deadline，跨日从sample起算。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T15:12:06.868764+00:00",
+          "started_at": "2026-12-04T15:02:20.805680+00:00",
+          "note": "CR01901修正hydrate/无sampleextend不ETA，resume保live；20SSRstorecases/typeslintdiff通过。",
+          "completed_at": "2026-12-04T15:12:06.868764+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-019-change.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T15:16:18.394606+00:00",
+          "started_at": "2026-12-04T15:12:06.897855+00:00",
+          "note": "CR01901关闭PASSED，base与live样本区分；20回归通过。",
+          "completed_at": "2026-12-04T15:16:18.394606+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-019-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T15:20:13.623788+00:00",
+          "started_at": "2026-12-04T15:16:18.424831+00:00",
+          "note": "20ETA场景与CR回修/018回归type/lint/diff核对通过。",
+          "completed_at": "2026-12-04T15:20:13.623788+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-019-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T15:20:13.623788+00:00"
+    },
+    "BUG-020": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T15:20:13.655716+00:00",
+          "completed_at": "2026-12-04T15:20:13.655716+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/bug-020-021-state-design.md",
+          "note": "data世代/centralIPC stale拒收+storecatch和handler副作用guard、删除豁免、businesskey重建。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T18:54:14.337307+00:00",
+          "started_at": "2026-12-04T15:20:13.688980+00:00",
+          "note": "core38+guards34+earlyAI11、typeslintdiff通过，互斥实现合并。",
+          "completed_at": "2026-12-04T18:54:14.337307+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-020-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:06:44.221867+00:00",
+          "started_at": "2026-12-04T18:54:14.365740+00:00",
+          "note": "PASSED，CR02001 Safari15 fallback生产模块兼容用例通过；data/guards/earlyevents闭合。",
+          "completed_at": "2026-12-04T19:06:44.221867+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-020-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:10:21.272693+00:00",
+          "started_at": "2026-12-04T19:06:44.305206+00:00",
+          "note": "core38/handlers34/early11及Safari15兼容核对通过，正式验证收尾。",
+          "completed_at": "2026-12-04T19:10:21.272693+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-020-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T19:10:21.272693+00:00"
+    },
+    "BUG-021": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:10:28.146608+00:00",
+          "completed_at": "2026-12-04T19:10:28.146608+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/bug-020-021-state-design.md",
+          "note": "沿用已完成的calendar本地日历/目标日绑定/跨日引用释放设计。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:31:44.521516+00:00",
+          "started_at": "2026-12-04T19:28:11.841883+00:00",
+          "note": "CR02101回修，revision贯穿依赖/key/guard；78场景/types/lint/diff通过。",
+          "completed_at": "2026-12-04T19:31:44.521516+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-021-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:33:11.649721+00:00",
+          "started_at": "2026-12-04T19:31:50.973064+00:00",
+          "note": "PASSED，CR02101关闭，revision依赖/key/guard和78场景通过。",
+          "completed_at": "2026-12-04T19:33:11.649721+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-021-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:34:54.043955+00:00",
+          "started_at": "2026-12-04T19:33:18.090939+00:00",
+          "note": "78场景证据核对/反向patch与diff检查通过，CR02101关闭。",
+          "completed_at": "2026-12-04T19:34:54.043955+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-021-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T19:34:54.043955+00:00"
+    },
+    "BUG-022": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:35:01.326653+00:00",
+          "completed_at": "2026-12-04T19:35:01.326653+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "begin/regenerate同步BreakdownStart，异步规则结果复用；局部类型收紧。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:39:44.335652+00:00",
+          "started_at": "2026-12-04T19:35:07.857804+00:00",
+          "note": "mock与面板handler10场景，旧源码负对照失败，types/lint/diff通过。",
+          "completed_at": "2026-12-04T19:39:44.335652+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-022-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:41:21.361827+00:00",
+          "started_at": "2026-12-04T19:39:51.124306+00:00",
+          "note": "PASSED，无问题；BreakdownStart/规则复用/取消/面板ID保护闭合。",
+          "completed_at": "2026-12-04T19:41:21.361827+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-022-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:42:33.334064+00:00",
+          "started_at": "2026-12-04T19:41:27.597105+00:00",
+          "note": "mock10与负对照证据/反向patch/diff通过，正式验证闭环。",
+          "completed_at": "2026-12-04T19:42:33.334064+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-022-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T19:42:33.334064+00:00"
+    },
+    "BUG-023": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:42:40.642576+00:00",
+          "completed_at": "2026-12-04T19:42:40.642576+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/remaining-fix-plan.md",
+          "note": "全窗settingsChanged同步/弹层权限分离/请求序号防陈旧覆盖；先核验020共同修复。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:49:11.057799+00:00",
+          "started_at": "2026-12-04T19:42:47.095062+00:00",
+          "note": "settings patch并发权威重读；28场景/负对照/types/lint/diff通过。",
+          "completed_at": "2026-12-04T19:49:11.057799+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-023-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:53:57.292364+00:00",
+          "started_at": "2026-12-04T19:49:11.087900+00:00",
+          "note": "PASSED，无P0/P1；patch竞争权威重读/世代和Providers权限边界通过。",
+          "completed_at": "2026-12-04T19:53:57.292364+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-023-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:56:07.391697+00:00",
+          "started_at": "2026-12-04T19:53:57.323717+00:00",
+          "note": "28场景/负对照与reverse/diff核对通过，正式验证闭环。",
+          "completed_at": "2026-12-04T19:56:07.391697+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-023-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T19:56:07.391697+00:00"
+    },
+    "BUG-024": {
+      "stages": {
+        "TASK-02": {
+          "status": "completed",
+          "updated_at": "2026-12-04T19:56:26.798059+00:00",
+          "completed_at": "2026-12-04T19:56:26.798059+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/02-design/bug-024-candidate-integration.md",
+          "note": "E∪S与统一排序、selected校验/批量快照、草稿合并锁定桶设计。"
+        },
+        "TASK-03": {
+          "status": "completed",
+          "updated_at": "2026-12-04T20:27:45.559725+00:00",
+          "started_at": "2026-12-04T19:56:26.826785+00:00",
+          "note": "domain9/shell25/prompt13/validator10/前端43/Safari27、types/check/lint/diff通过，6文件互斥实施汇总。",
+          "completed_at": "2026-12-04T20:27:45.559725+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-024-change-report.md"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "updated_at": "2026-12-04T20:35:32.208045+00:00",
+          "started_at": "2026-12-04T20:27:45.588665+00:00",
+          "note": "PASSED，六文件P0/P1/P2均0；权威集合/快照/锁定合并/容量/020021/Safari通过。",
+          "completed_at": "2026-12-04T20:35:32.208045+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-024-review-report.md"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "updated_at": "2026-12-04T20:40:55.377340+00:00",
+          "started_at": "2026-12-04T20:35:32.236603+00:00",
+          "note": "六文件diff/两patch反向/Safari27实测、全部域路由prompt与前端证据核对通过，24项闭环。",
+          "completed_at": "2026-12-04T20:40:55.377340+00:00",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-024-test-report.md"
+        }
+      },
+      "status": "completed",
+      "completed_at": "2026-12-04T20:40:55.377340+00:00"
+    },
+    "BUG-001": {
+      "status": "completed",
+      "stages": {
+        "TASK-03": {
+          "status": "completed",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-001-change-report.md",
+          "note": "从既有单项报告补齐早期状态索引；不补造阶段时间。"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-001-review-report.md",
+          "note": "从既有单项报告补齐早期状态索引；不补造阶段时间。"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-001-test-report.md",
+          "note": "从既有单项报告补齐早期状态索引；不补造阶段时间。"
+        }
+      },
+      "audit_note": "早期阶段记录在decisions及通用stages；按既有独立审查和验证报告补齐逐项索引。"
+    },
+    "BUG-002": {
+      "status": "completed",
+      "stages": {
+        "CODE-REVIEW": {
+          "status": "completed",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-002-review-report.md",
+          "note": "从既有单项报告补齐早期状态索引；不补造阶段时间。"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-002-test-report.md",
+          "note": "从既有单项报告补齐早期状态索引；不补造阶段时间。"
+        }
+      },
+      "audit_note": "早期阶段记录在decisions及通用stages；按既有独立审查和验证报告补齐逐项索引。"
+    },
+    "BUG-003": {
+      "status": "completed",
+      "stages": {
+        "TASK-03": {
+          "status": "completed",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-003-change-report.md",
+          "note": "从既有单项报告补齐早期状态索引；不补造阶段时间。"
+        },
+        "CODE-REVIEW": {
+          "status": "completed",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/03-code/bug-003-review-report.md",
+          "note": "从既有单项报告补齐早期状态索引；不补造阶段时间。"
+        },
+        "TASK-04": {
+          "status": "completed",
+          "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-fixes-2026-12-04/04-e2e/bug-003-test-report.md",
+          "note": "从既有单项报告补齐早期状态索引；不补造阶段时间。"
+        }
+      },
+      "audit_note": "早期阶段记录在decisions及通用stages；按既有独立审查和验证报告补齐逐项索引。"
+    }
+  },
+  "current_bug": "BUG-024",
+  "rules_loaded": {
+    "knowledge-engineer": [
+      "global",
+      "knowledge-engineer"
+    ],
+    "leader": [
+      "global",
+      "leader"
+    ]
+  }
+}

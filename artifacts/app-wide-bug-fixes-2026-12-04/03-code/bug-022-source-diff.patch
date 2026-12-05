@@ -1,0 +1,88 @@
+--- a/src/lib/mock-transport.ts
++++ b/src/lib/mock-transport.ts
+@@ -18,6 +18,7 @@
+   BarState,
+   BlockerOption,
+   BlockerType,
++  BreakdownStart,
+   Bucket,
+   CaptureRequest,
+   CaptureResult,
+@@ -1022,13 +1023,13 @@
+ }
+ 
+ function scheduleBreakdown(
+-  requestId: string,
++  start: BreakdownStart,
+   task: Task,
+   granularity: Granularity,
+   allowCloud: boolean,
+   useAi: boolean,
+ ): void {
+-  const rule = ruleSteps(task.title, granularity);
++  const { requestId, parsed, steps: rule } = start;
+   setTimeout(() => {
+     if (state.cancelled.has(requestId)) return;
+     emit(EVENTS.breakdownChunk, {
+@@ -1041,7 +1042,7 @@
+     emit(EVENTS.breakdownDone, {
+       requestId,
+       taskId: task.id,
+-      parsed: parsedOf(task, rule, granularity, "rule"),
++      parsed,
+       steps: rule,
+       inference: "rule",
+     });
+@@ -1314,7 +1315,7 @@
+     return null;
+   },
+ 
+-  async breakdown_begin(raw) {
++  async breakdown_begin(raw): Promise<BreakdownStart> {
+     const task = state.tasks.get(String(raw.taskId));
+     if (!task) return fail("E002", "task");
+     const granularity = (raw.granularity ?? "L1") as Granularity;
+@@ -1326,19 +1327,36 @@
+       return fail("E011", "referral");
+     }
+     const requestId = `req-${uuid()}`;
+-    scheduleBreakdown(requestId, task, granularity, allowCloud, allowCloud);
+-    return requestId;
+-  },
+-
+-  async breakdown_regenerate(raw) {
++    const steps = ruleSteps(task.title, granularity);
++    const start: BreakdownStart = {
++      requestId,
++      taskId: task.id,
++      parsed: parsedOf(task, steps, granularity, "rule"),
++      steps,
++      mode: "rule",
++    };
++    scheduleBreakdown(start, task, granularity, allowCloud, allowCloud);
++    return start;
++  },
++
++  async breakdown_regenerate(raw): Promise<BreakdownStart> {
+     const task = state.tasks.get(String(raw.taskId));
+     if (!task) return fail("E002", "task");
+     const count = (state.regenCount.get(task.id) ?? 0) + 1;
+     state.regenCount.set(task.id, count);
+     const requestId = `regen-${uuid()}`;
+     const useAi = count <= 3 && consentGranted("cloud_llm") && state.settings.cloudLlmEnabled;
+-    scheduleBreakdown(requestId, task, task.granularity ?? "L1", useAi, useAi);
+-    return requestId;
++    const granularity = task.granularity ?? "L1";
++    const steps = ruleSteps(task.title, granularity);
++    const start: BreakdownStart = {
++      requestId,
++      taskId: task.id,
++      parsed: parsedOf(task, steps, granularity, "rule"),
++      steps,
++      mode: "rule",
++    };
++    scheduleBreakdown(start, task, granularity, useAi, useAi);
++    return start;
+   },
+ 
+   async breakdown_apply(raw) {

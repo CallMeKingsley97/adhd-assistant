@@ -1,12 +1,16 @@
 import { MotionConfig } from "motion/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CrisisCard } from "../components/crisis-card";
 import { Dialog, DialogContent } from "../components/ui/dialog";
 import { ToastViewport } from "../components/ui/toast";
 import { EVENTS, useAppEvent } from "../lib/events";
+import { errorMessage } from "../lib/errors";
+import type { SessionTick } from "../lib/ipc";
 import { ensureTransport } from "../lib/transport";
-import { localDateString } from "../lib/time";
+import { syncNativeWindowTheme } from "../lib/windows";
+import { startCalendarClock, syncCalendarDay, useCalendarStore } from "../store/calendar.store";
+import { dataGeneration, isCurrentGeneration, useDataStore } from "../store/data.store";
 import { usePlanStore } from "../store/plan.store";
 import { useSessionStore } from "../store/session.store";
 import { useSettingsStore } from "../store/settings.store";
@@ -75,10 +79,18 @@ function CrisisDialog() {
  * 四个窗口共用，差异只通过 windowKind 控制。
  */
 export function Providers({ children, windowKind, appearanceOverride }: ProvidersProps) {
+  const generation = useDataStore((state) => state.generation);
+  const today = useCalendarStore((state) => state.today);
+  const calendarRevision = useCalendarStore((state) => state.revision);
   const settings = useSettingsStore((state) => state.settings);
+  const plan = usePlanStore((state) => state.plan);
+  const sessionTaskId = useSessionStore((state) => state.session?.taskId);
   const systemDark = useSystemDark();
   const [ready, setReady] = useState(false);
-  const hydratingSession = useRef(false);
+  const hydratingSession = useRef<{ id: string | null; sequence: number } | null>(null);
+  const sessionHydrateSequence = useRef(0);
+  const latestSessionTick = useRef<SessionTick | null>(null);
+  const latestSessionTickReceivedAt = useRef<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,7 +99,7 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
       if (cancelled) return;
       // 先放行子组件，再水合数据；子组件只读 store，不会在传输就绪前调用 ipc。
       setReady(true);
-      const today = localDateString();
+      syncCalendarDay();
       // 轻量窗口（捕获/悬浮条/设置）只读设置；任务、会话与计划由主窗持有，
       // 也避免触碰各自 capability 未授权的命令。能力不足时保留默认外观。
       const jobs: Array<Promise<unknown>> = [useSettingsStore.getState().load()];
@@ -95,7 +107,6 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
         jobs.push(
           useTasksStore.getState().refresh(),
           useSessionStore.getState().hydrate(),
-          usePlanStore.getState().load(today),
         );
       }
       await Promise.allSettled(jobs);
@@ -111,18 +122,61 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
   const dialogWindow =
     windowKind === "main" || windowKind === "settings" || windowKind === "preview";
 
+  useEffect(() => startCalendarClock(), []);
+
+  useEffect(() => {
+    if (!ready || !fullWindow) return;
+    const requestGeneration = dataGeneration();
+    void usePlanStore.getState().load(today).catch((caught) => {
+      const currentDay = syncCalendarDay();
+      if (isCurrentGeneration(requestGeneration) && currentDay === today && useCalendarStore.getState().revision === calendarRevision) {
+        useUiStore.getState().showToast(errorMessage(caught));
+      }
+    });
+  }, [ready, fullWindow, today, calendarRevision]);
+
+  useEffect(() => {
+    if (!ready || !fullWindow) return;
+    const store = useTasksStore.getState();
+    void Promise.all([
+      store.ensureByIds(plan?.items.map((item) => item.taskId) ?? [], "plan"),
+      store.ensureByIds(sessionTaskId ? [sessionTaskId] : []),
+    ]).catch((caught) => {
+      useUiStore.getState().showToast(errorMessage(caught));
+    });
+  }, [ready, fullWindow, plan, sessionTaskId]);
+
+  function refreshTasks(): Promise<unknown> {
+    return useTasksStore.getState().refresh().catch((caught) => {
+      useUiStore.getState().showToast(errorMessage(caught));
+    });
+  }
+
+  function loadTodayPlan(): Promise<unknown> {
+    const date = syncCalendarDay();
+    const revision = useCalendarStore.getState().revision;
+    const requestGeneration = dataGeneration();
+    return usePlanStore.getState().load(date).catch((caught) => {
+      const currentDay = syncCalendarDay();
+      if (isCurrentGeneration(requestGeneration) && currentDay === date && useCalendarStore.getState().revision === revision) {
+        useUiStore.getState().showToast(errorMessage(caught));
+      }
+    });
+  }
+
   useAppEvent(
     EVENTS.taskChanged,
     () => {
-      void useTasksStore.getState().refresh();
+      void refreshTasks();
     },
     fullWindow,
   );
 
   useAppEvent(
     EVENTS.planChanged,
-    (plan) => {
-      if (plan.date === localDateString()) usePlanStore.getState().setPlan(plan);
+    (changedPlan) => {
+      // 事件可能排队跨过清库边界；只把它当失效信号，重新读取当前权威快照。
+      if (changedPlan.date === syncCalendarDay()) void loadTodayPlan();
     },
     fullWindow,
   );
@@ -132,20 +186,42 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
     (tick) => {
       const store = useSessionStore.getState();
       if (tick.hasSession === false) {
-        // 无会话心跳就是「现在没有会话」，不是「去查一下有没有」。
-        // 少了这个判断，空闲时主窗会每秒 hydrate + 全量刷新任务列表，
-        // 长时间挂着纯属空转（耗电 + DB 抖动）。
+        latestSessionTick.current = null;
+        latestSessionTickReceivedAt.current = null;
+        if (store.session || hydratingSession.current) {
+          hydratingSession.current = null;
+          sessionHydrateSequence.current += 1;
+          store.clear();
+        }
+        if (store.session) {
+          void refreshTasks();
+          void loadTodayPlan();
+        }
         return;
       }
-      if (!store.session) {
-        // 捕获窗直接开启了会话时，主窗只收到 tick；先拉一次 active session。
-        if (hydratingSession.current) return;
-        hydratingSession.current = true;
+      latestSessionTick.current = tick;
+      latestSessionTickReceivedAt.current = Date.now();
+      if (!store.session || (tick.sessionId && tick.sessionId !== store.session.id)) {
+        // 每个 ID 合并水合和最新心跳；切到另一个 ID 时作废上一请求。
+        const id = tick.sessionId ?? null;
+        if (hydratingSession.current?.id === id) return;
+        const sequence = ++sessionHydrateSequence.current;
+        const requestGeneration = dataGeneration();
+        hydratingSession.current = { id, sequence };
         void Promise.allSettled([
           store.hydrate(),
-          useTasksStore.getState().refresh(),
-        ]).finally(() => {
-          hydratingSession.current = false;
+          refreshTasks(),
+        ]).then(() => {
+          if (!isCurrentGeneration(requestGeneration) || sequence !== sessionHydrateSequence.current) return;
+          const latest = latestSessionTick.current;
+          const current = useSessionStore.getState();
+          if (latest && current.session && (!latest.sessionId || latest.sessionId === current.session.id)) {
+            current.applyTick(latest, latestSessionTickReceivedAt.current ?? undefined);
+          }
+        }).finally(() => {
+          if (isCurrentGeneration(requestGeneration) && sequence === sessionHydrateSequence.current) {
+            hydratingSession.current = null;
+          }
         });
         return;
       }
@@ -157,17 +233,27 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
   useAppEvent(
     EVENTS.settingsChanged,
     (payload) => {
-      void useSettingsStore.getState().load();
-      // 「删除全部数据」会清空任务、计划、证据。若只重载设置，主窗里
-      // 已删除的任务会一直挂在列表上，直到下一次事件或重启——用户刚被告知
-      // 「已删除」，却还能看见它们。
       if (payload.reason === "delete_all") {
-        void useTasksStore.getState().refresh();
-        void useSessionStore.getState().hydrate();
-        void usePlanStore.getState().load(localDateString());
+        // 先同步作废所有旧回包，再清除镜像与携带旧上下文的 UI 回调。
+        useDataStore.getState().advance();
+        useUiStore.getState().reset();
+        useSettingsStore.getState().clear();
+        hydratingSession.current = null;
+        sessionHydrateSequence.current += 1;
+        latestSessionTick.current = null;
+        latestSessionTickReceivedAt.current = null;
+        if (fullWindow) {
+          useTasksStore.getState().clear();
+          useSessionStore.getState().clear();
+          usePlanStore.getState().clear();
+        }
       }
+      const jobs: Array<Promise<unknown>> = [useSettingsStore.getState().load()];
+      if (payload.reason === "delete_all" && fullWindow) {
+        jobs.push(refreshTasks(), useSessionStore.getState().hydrate(), loadTodayPlan());
+      }
+      void Promise.allSettled(jobs);
     },
-    dialogWindow,
   );
 
   useAppEvent(
@@ -192,6 +278,9 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
     const theme = appearanceOverride?.theme ?? settings?.theme ?? "auto";
     const resolved = theme === "auto" ? (systemDark ? "dark" : "light") : theme;
     root.dataset.theme = resolved;
+    if (windowKind === "main" && root.dataset.windowChrome === "macos") {
+      void syncNativeWindowTheme(resolved);
+    }
 
     const highContrast = appearanceOverride?.highContrast ?? settings?.highContrast ?? false;
     root.dataset.contrast = highContrast ? "high" : "normal";
@@ -223,11 +312,13 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
 
   return (
     <MotionConfig reducedMotion={motionConfigMode}>
-      {ready ? <ErrorBoundary>{children}</ErrorBoundary> : null}
-      {windowKind !== "capture" && windowKind !== "bar" ? <CrisisDialog /> : null}
-      {windowKind !== "bar" ? <ConsentDialog /> : null}
-      {windowKind === "main" ? <CloseConfirmDialog /> : null}
-      <ToastViewport />
+      <Fragment key={generation}>
+        {ready ? <ErrorBoundary>{children}</ErrorBoundary> : null}
+        {windowKind !== "capture" && windowKind !== "bar" ? <CrisisDialog /> : null}
+        {windowKind !== "bar" ? <ConsentDialog /> : null}
+        {windowKind === "main" ? <CloseConfirmDialog /> : null}
+        <ToastViewport />
+      </Fragment>
     </MotionConfig>
   );
 }

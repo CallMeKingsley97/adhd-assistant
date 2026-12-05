@@ -1,6 +1,7 @@
+import { useDataGuard } from "../../store/data.store";
 import { ArrowLeft, Play, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AiBadge } from "../../components/ai-badge";
 import { BlockerGrid } from "../../components/blocker-grid";
@@ -29,6 +30,7 @@ export interface BlockerFlowProps {
 
 /** 卡住流：四选一 → 200ms 内出现的解药 → 只开始这一小步。 */
 export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProps) {
+  const isCurrent = useDataGuard();
   const start = useSessionStore((state) => state.start);
   const [options, setOptions] = useState<BlockerOption[]>([]);
   const [stage, setStage] = useState<Stage>("choose");
@@ -37,6 +39,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
   const [altIndex, setAltIndex] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -44,13 +47,13 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
     ipc
       .blockerOptions(task.id)
       .then((list) => {
-        if (alive) setOptions(list);
+        if (alive && isCurrent()) setOptions(list);
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [task.id]);
+  }, [task.id, isCurrent]);
 
   useEffect(() => {
     if (stage !== "choose") return undefined;
@@ -69,7 +72,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
   }, [stage, task.id]);
 
   async function choose(blocker: BlockerType): Promise<void> {
-    if (loading) return;
+    if (!isCurrent() || loading) return;
     setRound((value) => value + 1);
     setStage("remedy");
     setLoading(true);
@@ -77,29 +80,41 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
     setAltIndex(null);
     try {
       const result = await ipc.blockerApply(task.id, blocker);
+      if (!isCurrent()) return;
       setIntervention(result);
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }
 
   async function begin(): Promise<void> {
-    if (!intervention || busy) return;
-    const alternative = altIndex !== null ? intervention.alternatives[altIndex] : null;
-    const minutes = alternative
-      ? alternative.estMin
-      : Math.max(1, Math.round((intervention.sessionTemplate ?? intervention.estMin * 60) / 60));
+    if (!intervention) return;
+    await beginMinutes(minutes);
+  }
+
+  async function beginMinutes(plannedMin: number): Promise<void> {
+    if (!isCurrent() || busyRef.current) return;
+    busyRef.current = true;
+    const expectedActiveId = useSessionStore.getState().session?.id;
     setBusy(true);
+    setError(null);
     try {
-      await start(task.id, 0, Math.max(1, minutes));
+      await start(task.id, 0, plannedMin, expectedActiveId);
+      if (!isCurrent()) return;
       onClose();
-      useUiStore.getState().showToast("只做这一小步。");
+      useUiStore.getState().showToast(`只做 ${plannedMin} 分钟。`);
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
+      await useSessionStore.getState().hydrate();
     } finally {
-      setBusy(false);
+      if (isCurrent()) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -109,16 +124,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
   }
 
   async function tryTwoMinutes(): Promise<void> {
-    setBusy(true);
-    try {
-      await start(task.id, 0, 2);
-      onClose();
-      useUiStore.getState().showToast("只做 2 分钟。");
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
+    await beginMinutes(2);
   }
 
   const action = intervention
@@ -126,11 +132,9 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
       ? intervention.alternatives[altIndex]?.action ?? intervention.action
       : intervention.action
     : "";
-  const estMin = intervention
-    ? altIndex !== null
-      ? intervention.alternatives[altIndex]?.estMin ?? intervention.estMin
-      : intervention.estMin
-    : 0;
+  const alternative = intervention && altIndex !== null ? intervention.alternatives[altIndex] : null;
+  const rawMinutes = alternative?.estMin ?? (intervention ? (intervention.sessionTemplate ?? intervention.estMin * 60) / 60 : 1);
+  const minutes = Number.isFinite(rawMinutes) ? Math.min(360, Math.max(1, Math.round(rawMinutes))) : 1;
 
   const body =
     stage === "choose" ? (
@@ -164,7 +168,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
           </Button>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => void tryTwoMinutes()} disabled={busy}>
-              只做 2 分钟
+              记下当前进展，开始这 2 分钟
             </Button>
             <Button variant="primary" onClick={takeRest}>
               先休息一下
@@ -225,7 +229,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
               )}
               <Button variant="primary" onClick={() => void begin()} disabled={busy}>
                 <Play size={15} aria-hidden />
-                开始这 {Math.max(1, estMin)} 分钟
+                记下当前进展，开始这 {minutes} 分钟
               </Button>
             </div>
           </div>

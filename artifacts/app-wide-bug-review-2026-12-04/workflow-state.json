@@ -1,0 +1,260 @@
+{
+  "version": "1.3",
+  "task_id": "APP-WIDE-BUG-REVIEW-2026-12-04",
+  "task_slug": "app-wide-bug-review-2026-12-04",
+  "run_mode": "manual",
+  "runtime_mode": "ide",
+  "size_class": "large",
+  "current_stage": "CODE-REVIEW",
+  "last_event": "TASK-02_completed",
+  "next_target": "code-reviewer",
+  "last_error": null,
+  "workspace_root": "/Users/kingsley/Documents/code/rust/adhd-assistant",
+  "artifacts_dir": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04",
+  "created_at": "2026-12-04T03:10:56.314826+00:00",
+  "updated_at": "2026-12-04T03:42:43.652851+00:00",
+  "project_config": {
+    "name": "ADHD Rescue",
+    "default_branch": "main",
+    "coding_standards": "Rust + TypeScript；只读审查，仅写本需求 artifacts，不修改应用代码、配置、测试或依赖"
+  },
+  "stages": {
+    "SOLO": {
+      "status": "skipped",
+      "executor": "solo-developer",
+      "description": "单 agent 全流程（仅当 size_class==small 时启用，否则保持 skipped）",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "TASK-01": {
+      "status": "completed",
+      "executor": "main",
+      "description": "使用 superpowers:brainstorming 进行审查范围确认；等待用户明确确认后完成",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04/01-requirement/requirement-report.md",
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-12-04T03:10:56.314826+00:00",
+      "completed_at": "2026-12-04T03:19:19.371721+00:00",
+      "self_check": "范围经用户明确确认；报告已记录范围、排除项、成功标准及只读约束。"
+    },
+    "TASK-02": {
+      "status": "completed",
+      "executor": "architect",
+      "description": "编制全应用只读审查的模块矩阵、证据门槛和验证边界；不编制代码实现计划。",
+      "artifact_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04/02-design/tech-design.md",
+      "artifact_http": null,
+      "execution_plan_path": "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04/02-design/execution-plan.md",
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-12-04T03:19:19.371721+00:00",
+      "completed_at": "2026-12-04T03:24:13.889533+00:00",
+      "self_check": "三条主责审查流及互斥报告白名单，合并复核与独立验证边界已核查。"
+    },
+    "TASK-03": {
+      "status": "skipped",
+      "executor": "developer",
+      "description": "用户明确要求只审查、不修改；不实施功能、修复或测试改动。",
+      "artifact_path": null,
+      "artifact_http": null,
+      "parallel_tasks_summary": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "CODE-REVIEW": {
+      "status": "in_progress",
+      "executor": "code-reviewer",
+      "description": "24条候选已独立复核，24条保留（DS08收窄仅久坐提醒）；最终用户报告合并中。",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": "2026-12-04T03:24:13.889533+00:00",
+      "completed_at": null,
+      "self_check": null,
+      "partial_artifacts": [
+        "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04/03-code/frontend-review.md",
+        "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04/03-code/domain-storage-review.md",
+        "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04/03-code/ai-desktop-review.md"
+      ],
+      "verification_artifacts": [
+        "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04/03-code/frontend-verification.md",
+        "/Users/kingsley/Documents/code/rust/adhd-assistant/artifacts/app-wide-bug-review-2026-12-04/03-code/backend-verification.md"
+      ],
+      "confirmed_issue_count": 24,
+      "severity_counts": {
+        "P0": 5,
+        "P1": 19
+      }
+    },
+    "TASK-04": {
+      "status": "pending",
+      "executor": "test-engineer",
+      "description": "根据项目现有体系补充并执行必要测试",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    },
+    "TASK-05": {
+      "status": "pending",
+      "executor": "knowledge-engineer",
+      "description": "知识沉淀",
+      "artifact_path": null,
+      "artifact_http": null,
+      "review_result": null,
+      "review_comment": null,
+      "retry_count": 0,
+      "started_at": null,
+      "completed_at": null,
+      "self_check": null
+    }
+  },
+  "decisions": [
+    {
+      "kind": "user_scope_constraint",
+      "stage": "PHASE-0",
+      "reason": "用户明确要求全应用代码审查和 bug 文档，暂时不要修改；标准流程的实现和自动修复路由不适用，不进入代码修改。"
+    },
+    {
+      "kind": "review_only_workflow",
+      "stage": "PHASE-0",
+      "reason": "TASK-01 确认后拟执行审查计划、全应用静态审查、独立证据复核和文档交付；TASK-03 实现及新建测试应跳过。测试是否需要另行在独立验证阶段运行，以确认的审查范围为准。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "PHASE-0",
+      "role": "explorer",
+      "agent_type": "explorer",
+      "agent_id": "/root/review_scope_scan",
+      "tool": "functions.collaboration__spawn_agent",
+      "reason": "遵守 devflow 的只读调研委派要求；本会话原生工具为 collaboration__spawn_agent。"
+    },
+    {
+      "kind": "user_confirmation",
+      "stage": "TASK-01",
+      "reason": "用户明确回复“确认”并授权 phase0-scan.md 中的全应用静态审查、必要现有检查验证、仅交付 bug 文档、暂不修改应用的范围。"
+    },
+    {
+      "kind": "workflow_adaptation",
+      "stage": "TASK-01",
+      "reason": "仅审查任务复用 TASK-02 作为审查方法设计、CODE-REVIEW 作为整应用代码审查、TASK-04 作为现有检查验证；跳过实现阶段、自动修复回流和全局知识库写入，严格限于已确认只读范围。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-02",
+      "role": "architect",
+      "agent_type": "explorer",
+      "agent_id": "/root/review_plan",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "review_only_route_override",
+      "stage": "TASK-02",
+      "reason": "已确认范围仅为审查；TASK-03 标记 skipped，TASK-02 完成后直接进入 CODE-REVIEW；发现问题不返回 developer，转独立验证和文档交付。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/frontend_audit",
+      "tool": "functions.collaboration__spawn_agent",
+      "write_scope": "frontend module review report only"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/domain_storage_audit",
+      "tool": "functions.collaboration__spawn_agent",
+      "write_scope": "domain_storage module review report only"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/ai_desktop_audit",
+      "tool": "functions.collaboration__spawn_agent",
+      "write_scope": "ai_desktop module review report only"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "TASK-04-preparation",
+      "role": "test-engineer",
+      "agent_type": "explorer",
+      "agent_id": "/root/review_validation",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/verify_frontend_findings",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer",
+      "agent_type": "explorer",
+      "agent_id": "/root/verify_backend_findings",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "stage_boundary",
+      "stage": "CODE-REVIEW",
+      "reason": "test-engineer目前只读确认fixture和命令副作用；正式测试/构建等待CODE-REVIEW完成并由主线显式开启TASK-04。"
+    },
+    {
+      "kind": "codex_agent_spawned",
+      "stage": "CODE-REVIEW",
+      "role": "code-reviewer/editor",
+      "agent_type": "explorer",
+      "agent_id": "/root/bug_report_editor",
+      "tool": "functions.collaboration__spawn_agent"
+    },
+    {
+      "kind": "independent_verification_completed",
+      "stage": "CODE-REVIEW",
+      "reason": "FE10和DS9/AI5共24条保留；无整条反例。DS08移除日终子断言；FE003/004/006/008/010等收窄影响，所有均为源码确认而非已运行复现。"
+    }
+  ],
+  "summary": {
+    "status": "not_started",
+    "report_path": null,
+    "completed_at": null
+  },
+  "rules_loaded": {
+    "architect": [
+      "global",
+      "architect"
+    ],
+    "code-reviewer": [
+      "global",
+      "code-review",
+      "sql-standard",
+      "gate-code-review"
+    ]
+  }
+}

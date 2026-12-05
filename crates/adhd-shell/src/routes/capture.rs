@@ -146,6 +146,7 @@ pub async fn submit(ctx: &AppContext, req: CaptureRequest) -> Result<CaptureResu
                 allow_cloud: true,
                 tone: ctx.settings_now().tone,
                 hint: None,
+                authorization_epoch: ctx.ai_authorization_epoch(),
             },
         );
     }

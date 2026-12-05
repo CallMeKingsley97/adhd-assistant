@@ -9,12 +9,12 @@ use adhd_domain::task::Granularity;
 pub const VERSION_BREAKDOWN: &str = "bd.v1";
 pub const VERSION_COMPASSION: &str = "cp.v1";
 pub const VERSION_INTERVENTION: &str = "iv.v1";
-pub const VERSION_PLAN_CHAT: &str = "pc.v1";
+pub const VERSION_PLAN_CHAT: &str = "pc.v2";
 
 /// 上下文预算：≤200 token（约 300 个中文字符）。
 pub const CONTEXT_CHAR_BUDGET: usize = 300;
 
-/// 规划对话的上下文预算（候选/已选，不含历史）。
+/// 规划对话的软上下文预算；必要 ID、已选桶/分钟与最新消息优先保留。
 pub const PLAN_CHAT_CONTEXT_BUDGET: usize = 2400;
 
 /// 组装后的 Prompt。
@@ -173,7 +173,8 @@ pub fn compassion_prompt(ctx: &CompassionCtx) -> PromptBundle {
 /// - system 带产品边界、候选任务约束、JSON 形状与禁用词；
 /// - user 由「今日上下文」（能量/容量/候选/已选）+ 最新消息组成；
 /// - 历史由 `history` 传，不重复写入 user；
-/// - 上下文超预算时从**尾部**截断，但候选 taskId 永远保留（模型必须看到可选项）。
+/// - 上下文超预算时只裁剪候选标题，完整保留 taskId、已选桶/分钟与最新消息；
+/// - 必要信息本身超预算时不截断，锁定与合并约束始终保留在 system 中。
 pub fn plan_chat_prompt(
     context: &adhd_domain::plan_chat::PlanChatContext,
     latest_user: &str,
@@ -186,23 +187,31 @@ pub fn plan_chat_prompt(
          reply 用自然语言（≤300 字）：先陈述事实，再说很多人也会这样，最后给一个可选下一步；不评价人、不比较、不命令。\n\
          reply 中不要出现：棒、厉害、加油、一定、必须、你应该。\n\
          draft 只在用户明确要你安排或调整时给出；纯提问时给 null。\n\
+         当前已选包含已有计划和本次选择。draft 是增量调整，遗漏已有计划不表示删除，不支持删除旧项。\n\
+         进行中（Active）和已完成（Done）的旧项由服务端自动保留原 bucket 和 planned_min，无需在草稿输出；不要修改或重新启动它们。\n\
+         已有计划的分钟不在允许档位（例如 17 分钟）时可省略，不要为了保留旧项而改成档位分钟。\n\
+         draft.items 为 1..30 项，task_id 不得重复；合并后最多 30 项，遗漏后保留的旧项也占名额。\n\
          bucket 只能取 must/want/tiny；planned_min 只能取 1/2/5/10/15/25/45/60。\n\
          {tone_clause}",
         tone_clause = tone_clause(tone)
     );
 
     // 候选行：taskId | 标题 | 约 N 分钟
-    let candidate_lines: Vec<String> = context
-        .candidates
-        .iter()
-        .map(|c| {
-            let est = c
-                .est_min
-                .map(|m| format!("约 {m} 分钟"))
-                .unwrap_or_else(|| "时长未定".to_string());
-            format!("- {} | {} | {}", c.task_id, c.title, est)
-        })
-        .collect();
+    let candidate_text = |title_limit: usize| {
+        context
+            .candidates
+            .iter()
+            .map(|c| {
+                let est = c
+                    .est_min
+                    .map(|m| format!("约 {m} 分钟"))
+                    .unwrap_or_else(|| "时长未定".to_string());
+                let title: String = c.title.chars().take(title_limit).collect();
+                format!("- {} | {} | {}", c.task_id, title, est)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
 
     let selected_lines: Vec<String> = context
         .selected
@@ -217,43 +226,33 @@ pub fn plan_chat_prompt(
         })
         .collect();
 
-    let candidate_text = if candidate_lines.is_empty() {
-        "- （暂无候选）".to_string()
-    } else {
-        candidate_lines.join("\n")
-    };
     let selected_text = if selected_lines.is_empty() {
         "- （尚未选择）".to_string()
     } else {
         selected_lines.join("\n")
     };
     let head = format!(
-        "今日上下文\n能量：{}/5\n容量：约 {} 分钟\n候选任务：\n{}\n当前已选：\n{}",
+        "今日上下文\n能量：{}/5\n容量：约 {} 分钟\n候选任务（必须从这里选）：\n",
         context.energy.value(),
         context.capacity_min,
-        candidate_text,
-        selected_text,
     );
-
-    // 超预算从尾部截断，但候选 taskId 必须保留：把候选块单独追加在截断之后。
-    let candidates_block = if candidate_lines.is_empty() {
-        String::new()
+    let tail = format!("\n当前已选：\n{selected_text}\n用户：{}", latest_user.trim());
+    let mut candidates = if context.candidates.is_empty() {
+        "- （暂无候选）".to_string()
     } else {
-        format!("\n候选任务（必须从这里选）：\n{}", candidate_lines.join("\n"))
+        candidate_text(usize::MAX)
     };
-    let mut user = head;
-    if user.chars().count() + latest_user.chars().count() > PLAN_CHAT_CONTEXT_BUDGET {
-        let budget = PLAN_CHAT_CONTEXT_BUDGET
-            .saturating_sub(latest_user.chars().count())
-            .saturating_sub(candidates_block.chars().count())
-            .saturating_sub(32);
-        user = user.chars().take(budget).collect();
-        user.push_str(&candidates_block);
-    } else if !candidates_block.is_empty() && !user.contains("候选任务（必须从这里选）") {
-        user.push_str(&candidates_block);
+    // 只裁剪可选标题：37 个候选 ID + 30 个已选项本身就可能超出软预算。
+    let fixed_chars = head.chars().count() + tail.chars().count();
+    if !context.candidates.is_empty()
+        && fixed_chars + candidates.chars().count() > PLAN_CHAT_CONTEXT_BUDGET
+    {
+        let title_budget = PLAN_CHAT_CONTEXT_BUDGET
+            .saturating_sub(fixed_chars)
+            .saturating_sub(candidate_text(0).chars().count());
+        candidates = candidate_text(title_budget / context.candidates.len());
     }
-    user.push_str("\n用户：");
-    user.push_str(latest_user.trim());
+    let user = format!("{head}{candidates}{tail}");
 
     PromptBundle {
         version: VERSION_PLAN_CHAT,
@@ -442,6 +441,11 @@ mod tests {
         assert!(p.system.contains("JSON"));
         assert!(p.system.contains("must/want/tiny"));
         assert!(p.system.contains("1/2/5/10/15/25/45/60"));
+        assert!(p.system.contains("增量调整"));
+        assert!(p.system.contains("遗漏已有计划不表示删除"));
+        assert!(p.system.contains("服务端自动保留原 bucket 和 planned_min"));
+        assert!(p.system.contains("无需在草稿输出"));
+        assert!(p.system.contains("合并后最多 30 项"));
         for w in adhd_domain::evidence::FORBIDDEN_PRAISE_WORDS {
             assert!(p.system.contains(w), "必须显式列出禁用词 {w}");
         }
@@ -457,7 +461,7 @@ mod tests {
     fn plan_chat_prompt_keeps_candidates_when_over_budget() {
         use adhd_domain::ids::TaskId;
         let mut ctx = chat_ctx();
-        // 塞满超长标题，迫使从尾部截断
+        // 塞满超长标题，迫使裁剪标题。
         ctx.candidates = (0..7)
             .map(|i| adhd_domain::plan_chat::PlanChatCandidate {
                 task_id: TaskId::new(),
@@ -474,6 +478,41 @@ mod tests {
             );
         }
         assert!(p.user.ends_with(&format!("用户：{long_user}")), "最新消息不能被截掉");
+        assert!(p.user.chars().count() <= PLAN_CHAT_CONTEXT_BUDGET);
+    }
+
+    #[test]
+    fn plan_chat_prompt_keeps_all_selected_facts_when_required_context_exceeds_budget() {
+        use adhd_domain::plan::{Bucket, PlanItemInput};
+        let mut ctx = chat_ctx();
+        ctx.candidates = (0..37)
+            .map(|i| adhd_domain::plan_chat::PlanChatCandidate {
+                task_id: adhd_domain::ids::TaskId::new(),
+                title: format!("超长标题{i}{}", "字".repeat(300)),
+                est_min: Some(25),
+            })
+            .collect();
+        ctx.selected = ctx.candidates[..30]
+            .iter()
+            .map(|c| PlanItemInput {
+                task_id: c.task_id,
+                bucket: Bucket::Want,
+                planned_min: 17,
+            })
+            .collect();
+        let instruction = "只调整回邮件，其他已有计划保留。";
+        let latest = format!("{}{instruction}", "帮".repeat(900 - instruction.chars().count()));
+        let p = plan_chat_prompt(&ctx, &latest, ToneStyle::Neutral);
+        for candidate in &ctx.candidates {
+            assert!(p.user.contains(&candidate.task_id.to_string()));
+        }
+        for item in &ctx.selected {
+            assert!(p.user.contains(&format!("- {} | want | 17 分钟", item.task_id)));
+        }
+        assert!(p.user.ends_with(&format!("用户：{latest}")));
+        assert!(!p.user.contains("超长标题"), "超预算时只裁剪标题");
+        assert!(p.system.contains("服务端自动保留原 bucket 和 planned_min"));
+        assert!(p.system.contains("17 分钟"));
     }
 
     #[test]
@@ -486,13 +525,7 @@ mod tests {
 
     #[test]
     fn plan_chat_prompt_candidate_ids_appear_and_block_is_single() {
-        // 候选 taskId 必须全部出现在 user 中（模型只能从这里选）。
-        //
-        // 已知偏差（CODE-REVIEW CR-P2-2，P2）：正常路径 head 已含「候选任务：」
-        // 列表，`else if` 分支仍会追加一份「候选任务（必须从这里选）」，同一份
-        // 候选列表因此出现两次，浪费上下文。这里锁定两个不变量：
-        // 1) 每个候选 id 至少出现一次；
-        // 2) 补回块的标题最多出现一次（不得叠加多份）。
+        // 候选列表只输出一次，避免挤占已选事实与标题的预算。
         let ctx = chat_ctx();
         let p = plan_chat_prompt(&ctx, "帮我排一下", ToneStyle::Gentle);
         for c in &ctx.candidates {
@@ -502,12 +535,13 @@ mod tests {
                 c.task_id
             );
         }
+        assert_eq!(p.user.matches(&ctx.candidates[1].task_id.to_string()).count(), 1);
         assert_eq!(
             p.user.matches("候选任务（必须从这里选）").count(),
             1,
-            "补回块不得叠加"
+            "候选块不得叠加"
         );
-        // 超预算截断路径同样只能有一份补回块。
+        // 超预算裁剪路径同样只能有一份候选块。
         let mut big = chat_ctx();
         big.candidates = (0..7)
             .map(|i| adhd_domain::plan_chat::PlanChatCandidate {

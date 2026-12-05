@@ -18,6 +18,7 @@ pub mod steps;
 pub mod tasks;
 
 use adhd_domain::{Date, Timestamp};
+use chrono::{Local, TimeZone, Utc};
 use rusqlite::Row;
 
 use crate::error::StoreError;
@@ -62,6 +63,39 @@ pub fn day_end_utc(date: Date) -> Timestamp {
         .and_then(|d| d.and_hms_opt(0, 0, 0))
         .map(|n| n.and_utc())
         .unwrap_or_else(|| Timestamp::default())
+}
+
+/// 本地日历日的开始，转换为 UTC 时刻。
+/// 重叠午夜选择较早时刻；午夜跳变时寻找当天首个有效秒，整日不存在则返回 E001。
+pub fn local_day_start_utc(date: Date) -> Result<Timestamp, StoreError> {
+    for second in 0..86_400 {
+        let naive = date
+            .and_hms_opt(second / 3600, (second % 3600) / 60, second % 60)
+            .ok_or_else(|| StoreError::Invalid("local date is out of range".into()))?;
+        if let Some(start) = Local.from_local_datetime(&naive).earliest() {
+            let utc = start.with_timezone(&Utc);
+            // 时区转换器可能在跳变的精确边界返回旧 offset；必须往返验证，
+            // 防止把不存在的午夜映射到下一日（例如 Apia 跳过整日）。
+            if utc.with_timezone(&Local).naive_local() == naive {
+                return Ok(utc);
+            }
+        }
+    }
+    Err(StoreError::Invalid(format!("local date {date} does not exist")))
+}
+
+/// 本地日期闭区间 → UTC 半开窗口；两端分别解析，不能假设每日恒为 24 小时。
+pub fn local_date_range_utc(from: Date, to: Date) -> Result<(Timestamp, Timestamp), StoreError> {
+    if from > to {
+        return Err(StoreError::Invalid("range.from must not exceed range.to".into()));
+    }
+    let next = to.succ_opt()
+        .ok_or_else(|| StoreError::Invalid("range.to has no following date".into()))?;
+    // 即使起止边界可解析，也不能把不存在的末日悄悄当成一个正常日期。
+    if from != to {
+        local_day_start_utc(to)?;
+    }
+    Ok((local_day_start_utc(from)?, local_day_start_utc(next)?))
 }
 
 /// 生成 `LIMIT` 值，保证不超过 200。
@@ -142,4 +176,64 @@ pub fn parse_cursor(raw: &str) -> Result<Cursor, StoreError> {
 /// 组装 `{created_at}|{id}` 游标。
 pub fn make_cursor(at: &Timestamp, id: &str) -> String {
     format!("{}|{}", crate::codec::fmt_ts(at), id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_day_bounds_reject_reversed_or_overflowing_dates() {
+        let date = Date::from_ymd_opt(2026, 12, 4).unwrap();
+        assert!(matches!(local_date_range_utc(date, date.pred_opt().unwrap()), Err(StoreError::Invalid(_))));
+        assert!(matches!(local_date_range_utc(Date::MAX, Date::MAX), Err(StoreError::Invalid(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_day_bounds_use_real_timezone_transitions() {
+        for (zone, case) in [
+            ("Asia/Shanghai", "positive"),
+            ("America/Los_Angeles", "negative"),
+            ("America/New_York", "spring"),
+            ("America/New_York", "fall"),
+            ("America/Sao_Paulo", "midnight_gap"),
+            ("Pacific/Apia", "missing_day"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "repo::tests::local_day_bounds_timezone_probe", "--nocapture"])
+                .env("TZ", zone)
+                .env("ADHD_LOCAL_DAY_PROBE", case)
+                .output().expect("运行独立时区测试进程");
+            assert!(output.status.success(), "{zone}/{case}: {}{}",
+                String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_day_bounds_timezone_probe() {
+        let Ok(case) = std::env::var("ADHD_LOCAL_DAY_PROBE") else { return; };
+        if case == "missing_day" {
+            let date = Date::from_ymd_opt(2011, 12, 30).unwrap();
+            assert!(matches!(local_day_start_utc(date), Err(StoreError::Invalid(_))));
+            assert!(matches!(local_date_range_utc(date, date), Err(StoreError::Invalid(_))));
+            return;
+        }
+        let (raw_date, raw_start, raw_end, hours) = match case.as_str() {
+            "positive" => ("2026-12-04", "2026-12-03T16:00:00Z", "2026-12-04T16:00:00Z", 24),
+            "negative" => ("2026-12-04", "2026-12-04T08:00:00Z", "2026-12-05T08:00:00Z", 24),
+            "spring" => ("2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", 23),
+            "fall" => ("2026-11-01", "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z", 25),
+            "midnight_gap" => ("2018-11-04", "2018-11-04T03:00:00Z", "2018-11-05T02:00:00Z", 23),
+            _ => panic!("unknown timezone case"),
+        };
+        let date = crate::codec::parse_date(raw_date).unwrap();
+        let (start, end) = local_date_range_utc(date, date).unwrap();
+        assert_eq!(start, crate::codec::parse_ts(raw_start).unwrap());
+        assert_eq!(end, crate::codec::parse_ts(raw_end).unwrap());
+        assert_eq!((end - start).num_hours(), hours);
+        assert_eq!(start.with_timezone(&Local).date_naive(), date);
+        assert_eq!(end.with_timezone(&Local).date_naive(), date.succ_opt().unwrap());
+    }
 }

@@ -17,7 +17,7 @@ pub fn sanitize(input: &str) -> Sanitized {
 
     out = replace_all(&out, url_regex(), "[链接]", &mut fragments);
     out = replace_all(&out, email_regex(), "[邮箱]", &mut fragments);
-    out = replace_all(&out, id_card_regex(), "[证件]", &mut fragments);
+    out = replace_id_cards(&out, &mut fragments);
     out = replace_all(&out, phone_regex(), "[号码]", &mut fragments);
 
     Sanitized {
@@ -74,8 +74,45 @@ fn phone_regex() -> &'static regex::Regex {
 fn id_card_regex() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r"\b\d{17}[\dXx]\b|\b\d{15}\b").expect("证件号正则必须合法")
+        // 先取完整数字串；Unicode 词边界会把相邻中文和数字视作同一个词。
+        // 不先截取 15/18 位，避免把更长的编号拆成伪证件片段。
+        // 保留原 \d 的 Unicode 十进制数字（Nd）范围，不归一化原文。
+        regex::Regex::new(r"\d+[Xx]?").expect("证件号正则必须合法")
     })
+}
+
+fn is_decimal_digit(c: char) -> bool {
+    // 单字符输入复用候选的 Nd 语义，避免 is_numeric 的更宽数值类别。
+    let mut buffer = [0; 4];
+    id_card_regex().is_match(c.encode_utf8(&mut buffer))
+}
+
+fn replace_id_cards(input: &str, fragments: &mut Vec<String>) -> String {
+    let mut result = String::with_capacity(input.len());
+    let mut last = 0;
+    for candidate in id_card_regex().find_iter(input) {
+        let raw = candidate.as_str();
+        let char_count = raw.chars().count();
+        let has_checksum_letter = raw.ends_with('X') || raw.ends_with('x');
+        let valid_length = char_count == 18 || (char_count == 15 && !has_checksum_letter);
+        let adjacent_digit = input[..candidate.start()]
+            .chars()
+            .next_back()
+            .is_some_and(is_decimal_digit)
+            || input[candidate.end()..]
+                .chars()
+                .next()
+                .is_some_and(is_decimal_digit);
+        if !valid_length || adjacent_digit {
+            continue;
+        }
+        result.push_str(&input[last..candidate.start()]);
+        result.push_str("[证件]");
+        fragments.push(raw.to_string());
+        last = candidate.end();
+    }
+    result.push_str(&input[last..]);
+    result
 }
 
 #[cfg(test)]
@@ -110,6 +147,125 @@ mod tests {
         let s = sanitize("身份证 110101199001011234 上传");
         assert!(s.text.contains("[证件]"));
         assert!(!s.text.contains("110101199001011234"));
+    }
+
+    #[test]
+    fn masks_complete_id_cards_without_unicode_word_boundaries() {
+        // 虚构格式样本，仅验证脱敏形态，不对应真实个人证件。
+        for raw in ["220202000202222", "220202200002022222", "22020220000202222X", "22020220000202222x"] {
+            for (before, after) in [("证件", "请上传"), ("", ""), ("🙂", "。"), ("A", "B")] {
+                let s = sanitize(&format!("{before}{raw}{after}"));
+                assert_eq!(s.text, format!("{before}[证件]{after}"));
+                assert_eq!(s.redacted_fragments, vec![raw]);
+                assert!(echoes_pii(raw, &s.redacted_fragments));
+            }
+        }
+    }
+
+    #[test]
+    fn masks_multiple_id_cards_without_consuming_separators() {
+        let first = "220202000202222";
+        let second = "22020220000202222X";
+        let third = "220202200002022222";
+        let s = sanitize(&format!("{first}，{second}和{third}电话13812345678"));
+        assert_eq!(s.text, "[证件]，[证件]和[证件]电话[号码]");
+        assert_eq!(s.redacted_fragments, vec![first, second, third, "13812345678"]);
+    }
+
+    #[test]
+    fn longer_numeric_identifiers_are_not_truncated_to_id_cards() {
+        for raw in ["2222222222222222", "2222222222222222222", "222222222222222222222222222222222222", "222222222222222X", "22222222222222222X2"] {
+            let s = sanitize(&format!("编号{raw}结束"));
+            assert_eq!(s.text, format!("编号{raw}结束"));
+            assert!(s.redacted_fragments.is_empty());
+        }
+    }
+
+    #[test]
+    fn masks_unicode_decimal_id_cards_and_keeps_original_fragments() {
+        // 合成全角、阿拉伯文及四字节 Unicode 十进制数字，不验证真实证件。
+        for digit in ["２", "٢", "۲", "𝟚"] {
+            for raw in [
+                digit.repeat(15),
+                digit.repeat(18),
+                format!("{}X", digit.repeat(17)),
+                format!("{}x", digit.repeat(17)),
+            ] {
+                for (before, after) in [(" ", " "), ("证件", "请上传")] {
+                    let s = sanitize(&format!("{before}{raw}{after}"));
+                    assert_eq!(s.text, format!("{before}[证件]{after}"));
+                    assert_eq!(s.redacted_fragments, vec![raw.clone()]);
+                    assert!(echoes_pii(&raw, &s.redacted_fragments));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn masks_mixed_unicode_decimal_id_cards() {
+        for raw in [
+            "２٢2".repeat(5),
+            "２٢2".repeat(6),
+            format!("{}٢２X", "２٢2".repeat(5)),
+            format!("{}٢２x", "２٢2".repeat(5)),
+        ] {
+            let s = sanitize(&format!("证件{raw}结束"));
+            assert_eq!(s.text, "证件[证件]结束");
+            assert_eq!(s.redacted_fragments, vec![raw.clone()]);
+            assert!(echoes_pii(&raw, &s.redacted_fragments));
+        }
+    }
+
+    #[test]
+    fn longer_unicode_numeric_identifiers_are_not_truncated_to_id_cards() {
+        for digit in ["２", "٢", "𝟚"] {
+            for raw in [
+                digit.repeat(16),
+                digit.repeat(19),
+                digit.repeat(36),
+                format!("{}X", digit.repeat(14)),
+                format!("{}X", digit.repeat(15)),
+                format!("{}X", digit.repeat(18)),
+                format!("{}X٢", digit.repeat(17)),
+                format!("{}x２", digit.repeat(17)),
+                format!("{}Ｘ", digit.repeat(17)),
+            ] {
+                let s = sanitize(&format!("编号{raw}结束"));
+                assert_eq!(s.text, format!("编号{raw}结束"));
+                assert!(s.redacted_fragments.is_empty());
+            }
+        }
+        for raw in [
+            "２٢2".repeat(7),
+            format!("{}X٢", "2".repeat(17)),
+        ] {
+            let s = sanitize(&raw);
+            assert_eq!(s.text, raw);
+            assert!(s.redacted_fragments.is_empty());
+        }
+    }
+
+    #[test]
+    fn non_decimal_numeric_characters_do_not_extend_id_candidates() {
+        let raw = "２".repeat(15);
+        let s = sanitize(&format!("②{raw}²"));
+        assert_eq!(s.text, "②[证件]²");
+        assert_eq!(s.redacted_fragments, vec![raw]);
+        for raw in ["②".repeat(15), "²".repeat(18), "Ⅷ".repeat(18)] {
+            let s = sanitize(&raw);
+            assert_eq!(s.text, raw);
+            assert!(s.redacted_fragments.is_empty());
+        }
+    }
+
+    #[test]
+    fn unicode_decimal_phone_suffixes_keep_phone_compatibility() {
+        for digit in ["２", "٢"] {
+            let raw = format!("13{}", digit.repeat(9));
+            let s = sanitize(&format!("电话{raw}结束"));
+            assert_eq!(s.text, "电话[号码]结束");
+            assert_eq!(s.redacted_fragments, vec![raw]);
+        }
     }
 
     #[test]

@@ -1,0 +1,485 @@
+--- a/src/features/plan/plan-view.tsx
++++ b/src/features/plan/plan-view.tsx
+@@ -117,10 +117,15 @@
+       .filter((task): task is Task => Boolean(task));
+     const additions = tasks.filter(
+       (task) => !existingIds.has(task.id) && (task.status === "ready" || task.status === "scheduled"),
+-    );
++    ).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
++    const selected = Object.keys(picked)
++      .map((id) => tasksById.get(id))
++      .filter((task): task is Task => Boolean(task));
+     // 既有安排不受七个新增候选的上限影响，并保持原来的顺序。
+-    return [...new Map([...existing, ...additions.slice(0, 7)].map((task) => [task.id, task])).values()];
+-  }, [plan, tasks, tasksById]);
++    // 已选任务即使掉出新增窗口，也必须继续展示并随请求提交。
++    return [...new Map([...existing, ...selected, ...additions.slice(0, 7)].map((task) => [task.id, task])).values()];
++  }, [plan, tasks, tasksById, picked]);
++  const incompleteSelection = Object.keys(picked).some((id) => !tasksById.has(id));
+ 
+   const resolvedStage =
+     stage !== "auto" ? stage : plan ? (plan.items.length > 0 ? "overview" : "pick") : "energy";
+@@ -266,7 +271,7 @@
+   }
+ 
+   async function commitItems(items: PlanItemInput[]): Promise<void> {
+-    if (!isCurrent() || incompletePlan || busy) return;
++    if (!isCurrent() || incompletePlan || incompleteSelection || busy) return;
+     setBusy(true);
+     setError(null);
+     try {
+@@ -301,6 +306,10 @@
+ 
+   async function saveAndStart(): Promise<void> {
+     if (!isCurrent() || incompletePlan || busy) return;
++    if (incompleteSelection) {
++      setError("有已选任务无法读取，请重新读取任务后再保存。");
++      return;
++    }
+     const items = buildItems();
+     if (items.length === 0) return;
+     if (
+@@ -534,7 +543,7 @@
+             </Button>
+             <Button
+               variant="primary"
+-              disabled={busy || incompletePlan || selected.length === 0}
++              disabled={busy || incompletePlan || incompleteSelection || selected.length === 0}
+               onClick={() => void saveAndStart()}
+             >
+               <Play size={15} aria-hidden />
+@@ -633,7 +642,7 @@
+             </Button>
+             <Button
+               variant="primary"
+-              disabled={busy || incompletePlan || !pendingSave}
++              disabled={busy || incompletePlan || incompleteSelection || !pendingSave}
+               onClick={() => {
+                 if (pendingSave) void commitItems(pendingSave);
+               }}
+--- a/src/features/plan/plan-chat-panel.tsx
++++ b/src/features/plan/plan-chat-panel.tsx
+@@ -6,7 +6,7 @@
+ import { Card } from "../../components/ui/card";
+ import { cn } from "../../components/ui/cn";
+ import { Textarea } from "../../components/ui/input";
+-import { BUCKET_META } from "../../lib/domain";
++import { BUCKET_META, ENERGY_META } from "../../lib/domain";
+ import {
+   consentIdFromError,
+   errorMessage,
+@@ -16,6 +16,7 @@
+ } from "../../lib/errors";
+ import type {
+   ChatTurn,
++  DayPlan,
+   EnergyLevel,
+   PlanChatCandidate,
+   PlanChatReply,
+@@ -29,6 +30,7 @@
+ import { openWindow } from "../../lib/windows";
+ import { usePlanStore } from "../../store/plan.store";
+ import { useSettingsStore } from "../../store/settings.store";
++import { useTasksStore } from "../../store/tasks.store";
+ import { useUiStore } from "../../store/ui.store";
+ 
+ /** 一次发送最多携带的消息条数（与后端 `MAX_CHAT_MESSAGES` 一致）。 */
+@@ -37,6 +39,7 @@
+ const MAX_MESSAGE_CHARS = 1000;
+ /** 超出容量 20% 才需要二次确认（与计划页既有阈值一致）。 */
+ const CAPACITY_CONFIRM_RATIO = 1.2;
++const MAX_PLAN_ITEMS = 30;
+ /**
+  * 后端「同意已授予、但云端开关关闭」的专属文案 key（`consent_gate.rs`）。
+  *
+@@ -53,6 +56,36 @@
+ interface ChatMessage {
+   role: ChatTurn["role"];
+   text: string;
++}
++
++/** 与服务端相同：旧项保留原序，可编辑项采用草稿，锁定项恢复旧桶和分钟。 */
++function mergeDraftWithPlan(items: PlanItemInput[], plan: DayPlan | null, tasks: Map<string, Task>) {
++  const invalid = (error: string) => ({ items: [] as PlanItemInput[], error });
++  const existing = new Map((plan?.items ?? []).map((item) => [item.taskId, item]));
++  const draft = new Map<string, PlanItemInput>();
++  if (items.length > MAX_PLAN_ITEMS) return invalid("今天最多安排 30 件，请调整草稿后再应用。");
++  for (const item of [...(plan?.items ?? []), ...items]) {
++    const task = tasks.get(item.taskId);
++    if (!task) return invalid("有任务无法读取，请重新读取任务后再应用。");
++    const editable = task.status === "ready" || task.status === "scheduled";
++    const locked = existing.has(item.taskId) && (task.status === "active" || task.status === "done");
++    if (!editable && !locked) return invalid("有任务已不能安排，请重新整理草稿后再应用。");
++    if (!Object.prototype.hasOwnProperty.call(BUCKET_META, item.bucket) || !Number.isInteger(item.plannedMin) || item.plannedMin < 1 || item.plannedMin > 480) {
++      return invalid("草稿的分组或预留时间无效，请重新整理。");
++    }
++  }
++  for (const item of items) {
++    if (draft.has(item.taskId)) return invalid("草稿包含重复任务，请重新整理。");
++    draft.set(item.taskId, item);
++  }
++  const merged = (plan?.items ?? []).map((item) => {
++    const task = tasks.get(item.taskId)!;
++    const next = task.status === "ready" || task.status === "scheduled" ? draft.get(item.taskId) ?? item : item;
++    return { taskId: next.taskId, bucket: next.bucket, plannedMin: next.plannedMin };
++  });
++  merged.push(...items.filter((item) => !existing.has(item.taskId)));
++  if (merged.length > MAX_PLAN_ITEMS) return invalid("保留既有安排后超过 30 件，请调整计划后再应用。");
++  return { items: merged, error: null };
+ }
+ 
+ export interface PlanChatPanelProps {
+@@ -94,6 +127,8 @@
+     (state) => state.consents.cloud_llm?.granted === true,
+   );
+   const showToast = useUiStore((state) => state.showToast);
++  const plan = usePlanStore((state) => state.plan?.date === targetDay ? state.plan : null);
++  const tasks = useTasksStore((state) => state.tasks);
+ 
+   const [open, setOpen] = useState(false);
+   const [checking, setChecking] = useState(false);
+@@ -104,11 +139,21 @@
+   const [draft, setDraft] = useState<PlanDraft | null>(null);
+   const [draftErrorKey, setDraftErrorKey] = useState<string | null>(null);
+   const [roundsToday, setRoundsToday] = useState<number | null>(null);
+-  const [override, setOverride] = useState(false);
++  const [override, setOverride] = useState<string | null>(null);
++  const [applying, setApplying] = useState(false);
++  const applyInFlight = useRef(false);
+   // 最后一次成功发起的用户文本：失败后输入框已清空，重试必须能取回这句话。
+   const lastSent = useRef<string | null>(null);
+ 
+-  const canSend = energy !== null && !sending;
++  const canSend = energy !== null && !sending && !applying;
++  const currentCapacity = energy ? ENERGY_META[energy].capacityMin : capacity;
++  const tasksById = new Map(tasks.map((task) => [task.id, task]));
++  const mergedDraft = draft ? mergeDraftWithPlan(draft.items, plan, tasksById) : null;
++
++  function confirmationKey(items: PlanItemInput[], currentPlan: DayPlan | null, facts: Map<string, Task>): string {
++    return JSON.stringify({ items, capacity: currentCapacity, plan: currentPlan?.updatedAt, statuses: items.map((item) => facts.get(item.taskId)?.status) });
++  }
++  const confirmed = mergedDraft && override === confirmationKey(mergedDraft.items, plan, tasksById);
+ 
+   /** 同意后的统一收尾：开关关闭时不能再弹同意层，只能引导去设置打开。 */
+   function afterConsentGranted(): void {
+@@ -181,17 +226,14 @@
+       title: task.title,
+       estMin: task.estMin ?? null,
+     }));
+-    const selected: PlanItemInput[] = candidates
+-      .filter((task) => Boolean(picked[task.id]))
+-      .map((task) => ({
+-        taskId: task.id,
+-        bucket: picked[task.id]?.bucket ?? "want",
+-        plannedMin: picked[task.id]?.plannedMin ?? 10,
+-      }));
++    const selected: PlanItemInput[] = Object.entries(picked).map(([taskId, item]) => ({ taskId, ...item }));
++    if (selected.length > MAX_PLAN_ITEMS) throw new Error("今天最多安排 30 件，请调整计划后再和 AI 整理。");
++    const selection = mergeDraftWithPlan(selected, plan, tasksById);
++    if (selection.error) throw new Error(selection.error);
+     return {
+       energy: energy ?? ("e3" as EnergyLevel),
+       // 服务端会按 energy 重算；这里填只是保持本地展示一致。
+-      capacityMin: capacity,
++      capacityMin: currentCapacity,
+       candidates: chatCandidates,
+       selected,
+     };
+@@ -199,9 +241,16 @@
+ 
+   async function submit(text: string, appendUser: boolean): Promise<void> {
+     const trimmed = text.trim();
+-    if (!isCurrent() || !trimmed || sending) return;
++    if (!isCurrent() || !trimmed || sending || applyInFlight.current) return;
+     if (energy === null) {
+       showToast("先选一个能量档。");
++      return;
++    }
++    let context: ReturnType<typeof contextOf>;
++    try {
++      context = contextOf();
++    } catch (caught) {
++      setError(caught instanceof Error ? caught.message : errorMessage(caught));
+       return;
+     }
+     lastSent.current = trimmed;
+@@ -218,6 +267,7 @@
+     setError(null);
+     setDraft(null);
+     setDraftErrorKey(null);
++    setOverride(null);
+ 
+     try {
+       // 后端要求末条为 user、首条为 user；截断后若首条是 assistant，丢掉它。
+@@ -232,7 +282,7 @@
+       }));
+       const reply: PlanChatReply = await ipc.planChatSend({
+         messages: trimmedTurns,
+-        context: contextOf(),
++        context,
+       });
+       if (!isCurrent()) return;
+       setMessages((current) => [...current, { role: "assistant", text: reply.reply }]);
+@@ -283,23 +333,39 @@
+     void submit(text, false);
+   }
+ 
+-  async function applyDraft(items: PlanItemInput[]): Promise<void> {
+-    if (!isCurrent()) return;
+-    const total = items.reduce((sum, item) => sum + item.plannedMin, 0);
+-    if (!override && total > capacity * CAPACITY_CONFIRM_RATIO) {
+-      setOverride(true);
+-      return;
+-    }
++  async function applyDraft(): Promise<void> {
++    if (!isCurrent() || !draft || sending || applyInFlight.current) return;
++    const storedPlan = usePlanStore.getState().plan;
++    const currentPlan = storedPlan?.date === targetDay ? storedPlan : null;
++    const facts = new Map(useTasksStore.getState().tasks.map((task) => [task.id, task]));
++    const merged = mergeDraftWithPlan(draft.items, currentPlan, facts);
++    if (merged.error) {
++      setOverride(null);
++      setError(merged.error);
++      return;
++    }
++    const total = merged.items.reduce((sum, item) => sum + item.plannedMin, 0);
++    const key = confirmationKey(merged.items, currentPlan, facts);
++    if (override !== key && total > currentCapacity * CAPACITY_CONFIRM_RATIO) {
++      setOverride(key);
++      return;
++    }
++    applyInFlight.current = true;
++    setApplying(true);
++    setError(null);
+     try {
+-      await usePlanStore.getState().setItems(targetDay, items);
++      await usePlanStore.getState().setItems(targetDay, merged.items);
+       if (!isCurrent()) return;
+       setDraft(null);
+-      setOverride(false);
++      setOverride(null);
+       setOpen(false);
+       showToast("已按 AI 的安排更新今日计划。");
+     } catch (caught) {
+       if (!isCurrent()) return;
+       setError(errorMessage(caught));
++    } finally {
++      applyInFlight.current = false;
++      if (isCurrent()) setApplying(false);
+     }
+   }
+ 
+@@ -320,13 +386,13 @@
+     );
+   }
+ 
+-  const draftTasks = draft
+-    ? draft.items.map((item) => ({
++  const draftTasks = mergedDraft
++    ? mergedDraft.items.map((item) => ({
+         item,
+-        title: candidates.find((task) => task.id === item.taskId)?.title ?? "这件事",
++        title: tasksById.get(item.taskId)!.title,
+       }))
+     : [];
+-  const draftTotal = draft?.items.reduce((sum, item) => sum + item.plannedMin, 0) ?? 0;
++  const draftTotal = mergedDraft?.items.reduce((sum, item) => sum + item.plannedMin, 0) ?? 0;
+ 
+   return (
+     <Card className="p-0">
+@@ -394,12 +460,13 @@
+             ))}
+           </ul>
+           <div className="mt-2 flex items-center justify-between gap-2">
+-            <p className="num t-micro text-ink-3">共 {draftTotal} 分钟 · 今天容量约 {capacity} 分钟</p>
+-            <Button variant="ink" size="sm" onClick={() => void applyDraft(draft.items)}>
+-              {override ? "仍然应用" : "整体应用"}
++            <p className="num t-micro text-ink-3">共 {draftTotal} 分钟 · 今天容量约 {currentCapacity} 分钟</p>
++            <Button variant="ink" size="sm" disabled={sending || applying} onClick={() => void applyDraft()}>
++              {confirmed ? "仍然应用" : "整体应用"}
+             </Button>
+           </div>
+-          {override ? (
++          {mergedDraft?.error ? <p role="alert" className="t-caption mt-1 text-ink">{mergedDraft.error}</p> : null}
++          {confirmed ? (
+             <p className="t-micro mt-1 text-ink-2">超过容量约 20%，仍然可以这样安排。</p>
+           ) : null}
+         </div>
+--- a/src/lib/mock-transport.ts
++++ b/src/lib/mock-transport.ts
+@@ -1159,6 +1159,62 @@
+   return plan.items.reduce((sum, item) => sum + item.plannedMin, 0);
+ }
+ 
++const MAX_PLAN_ITEMS = 30;
++const compareRecentTasks = (a: Task, b: Task): number =>
++  parseTs(b.createdAt) - parseTs(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
++
++function validPlanItem(item: PlanItemInput): boolean {
++  return typeof item?.taskId === "string" && ["must", "want", "tiny"].includes(item.bucket) &&
++    Number.isInteger(item.plannedMin) && item.plannedMin >= 1 && item.plannedMin <= 480;
++}
++
++function refreshPlanDone(plan: DayPlan): DayPlan {
++  for (const item of plan.items) item.done = state.tasks.get(item.taskId)?.status === "done";
++  plan.doneCount = plan.items.filter((item) => item.done).length;
++  return plan;
++}
++
++/** 单次同步读取形成内存快照；客户端标题、状态和 candidates 不参与事实判断。 */
++function planChatSnapshot(selected: PlanItemInput[], today: string, energy: EnergyLevel) {
++  const existing = clone(state.plans.get(today)?.items ?? []);
++  const facts = new Map(Array.from(state.tasks.values(), (task) => [task.id, clone(task)]));
++  const old = new Map(existing.map((item) => [item.taskId, item]));
++  const chosen = new Map(selected.map((item) => [item.taskId, item]));
++  const base = existing.map((item) => {
++    const task = facts.get(item.taskId);
++    return task?.status === "ready" || task?.status === "scheduled" ? chosen.get(item.taskId) ?? item : item;
++  });
++  base.push(...selected.filter((item) => !old.has(item.taskId)));
++  if (base.length > MAX_PLAN_ITEMS) return null;
++  for (const item of base) {
++    const status = facts.get(item.taskId)?.status;
++    if (status !== "ready" && status !== "scheduled" && !(old.has(item.taskId) && (status === "active" || status === "done"))) return null;
++  }
++  const additions = Array.from(facts.values())
++    .filter((task) => !old.has(task.id) && (task.status === "ready" || task.status === "scheduled"))
++    .sort(compareRecentTasks).slice(0, 7);
++  const ids = Array.from(new Set([...base.map((item) => item.taskId), ...additions.map((task) => task.id)]));
++  const candidates: PlanChatCandidate[] = ids.map((id) => {
++    const task = facts.get(id)!;
++    return { taskId: id, title: task.title, estMin: task.estMin ?? null };
++  });
++  return { existing, facts, candidates, selected: base, capacityMin: planCapacity(energy), energy };
++}
++
++function mergeMockPlanDraft(items: PlanItemInput[], snapshot: NonNullable<ReturnType<typeof planChatSnapshot>>): PlanItemInput[] | null {
++  const allowed = new Set(snapshot.candidates.map((item) => item.taskId));
++  const changes = new Map(items.map((item) => [item.taskId, item]));
++  if (items.length > MAX_PLAN_ITEMS || changes.size !== items.length || items.some((item) => !validPlanItem(item) || !allowed.has(item.taskId))) return null;
++  const oldIds = new Set(snapshot.existing.map((item) => item.taskId));
++  const merged = snapshot.existing.map((item) => {
++    const status = snapshot.facts.get(item.taskId)!.status;
++    const next = status === "ready" || status === "scheduled" ? changes.get(item.taskId) ?? item : item;
++    return { taskId: next.taskId, bucket: next.bucket, plannedMin: next.plannedMin };
++  });
++  merged.push(...items.filter((item) => !oldIds.has(item.taskId)));
++  return merged.length <= MAX_PLAN_ITEMS ? merged : null;
++}
++
+ // ---------------------------------------------------------------------------
+ // 命令实现
+ // ---------------------------------------------------------------------------
+@@ -1257,7 +1313,7 @@
+         return createdAt < at || (createdAt === at && task.id < id);
+       });
+     }
+-    tasks.sort((a, b) => parseTs(b.createdAt) - parseTs(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
++    tasks.sort(compareRecentTasks);
+     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200);
+     return tasks.slice(0, limit).map(hydrateTask);
+   },
+@@ -1663,7 +1719,7 @@
+   async plan_get(raw) {
+     const date = String(raw.date ?? localDateString());
+     const plan = state.plans.get(date);
+-    return plan ? clone(plan) : null;
++    return plan ? clone(refreshPlanDone(plan)) : null;
+   },
+ 
+   async plan_set_energy(raw) {
+@@ -1679,20 +1735,31 @@
+ 
+   async plan_set_items(raw) {
+     const date = String(raw.date ?? localDateString());
+-    const plan = ensurePlan(date);
++    const plan = state.plans.get(date);
+     const items = (raw.items ?? []) as PlanItemInput[];
++    if (!plan || !Array.isArray(items) || items.length > MAX_PLAN_ITEMS || new Set(items.map((item) => item?.taskId)).size !== items.length ||
++      items.some((item) => !validPlanItem(item) || !state.tasks.has(item.taskId))) return fail("E001", "计划条目无效或超过 30 件");
++    const kept = new Set(items.map((item) => item.taskId));
++    for (const item of plan.items) {
++      const task = state.tasks.get(item.taskId);
++      if (!kept.has(item.taskId) && task?.status === "scheduled") {
++        task.status = "ready";
++        task.updatedAt = nowIso();
++        emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
++      }
++    }
+     plan.items = items.map((item) => ({
+       taskId: item.taskId,
+       bucket: item.bucket as Bucket,
+-      plannedMin: normalizeEst(item.plannedMin),
++      plannedMin: item.plannedMin,
+       movedFrom: null,
+-      done: false,
++      done: state.tasks.get(item.taskId)?.status === "done",
+     }));
+-    plan.doneCount = 0;
++    refreshPlanDone(plan);
+     plan.updatedAt = nowIso();
+     for (const item of plan.items) {
+       const task = state.tasks.get(item.taskId);
+-      if (task && (task.status === "ready" || task.status === "captured")) {
++      if (task && task.status === "ready") {
+         task.status = "scheduled";
+         task.updatedAt = plan.updatedAt;
+         emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+@@ -2076,8 +2143,12 @@
+     const req = (raw.req ?? {}) as PlanChatRequest;
+     const messages = req.messages ?? [];
+     const latest = messages[messages.length - 1];
+-    if (!latest || latest.role !== "user" || !latest.text.trim()) {
+-      return fail("E001", "末条消息必须是 user");
++    const selected = req.context?.selected ?? [];
++    if (!Array.isArray(messages) || !latest || messages[0]?.role !== "user" || latest.role !== "user" ||
++      messages.some((message) => !["user", "assistant"].includes(message.role) || typeof message.text !== "string" || !message.text.trim() || Array.from(message.text.trim()).length > 1000) ||
++      !Array.isArray(selected) || selected.length > MAX_PLAN_ITEMS || new Set(selected.map((item) => item?.taskId)).size !== selected.length ||
++      selected.some((item) => !validPlanItem(item)) || !req.context || !Object.prototype.hasOwnProperty.call(ENERGY_META, req.context.energy)) {
++      return fail("E001", "消息或已选计划条目无效");
+     }
+     // 顺序与后端一致：危机预检先于同意门。
+     if (crisisCheck(latest.text).verdict === "refer") {
+@@ -2095,17 +2166,16 @@
+       return fail("E001", "no profile", "error.llm_not_configured");
+     }
+ 
+-    // 服务端候选：最近创建的 ready|scheduled 前 7 条。
+-    const candidates: PlanChatCandidate[] = Array.from(state.tasks.values())
+-      .filter((task) => task.status === "ready" || task.status === "scheduled")
+-      .sort((a, b) => parseTs(b.createdAt) - parseTs(a.createdAt))
+-      .slice(0, 7)
+-      .map((task) => ({ taskId: task.id, title: task.title, estMin: task.estMin ?? null }));
++    const targetDay = localDateString();
++    const snapshot = planChatSnapshot(selected, targetDay, req.context.energy);
++    if (!snapshot) return fail("E001", "既有或已选任务不存在、状态非法，或合并超过 30 件");
++    const candidates = snapshot.candidates;
+ 
+     await wait(420);
+ 
+     // 跨日归零后 +1
+     const today = localDateString();
++    if (today !== targetDay) return fail("E001", "计划日期已改变，请重新发送");
+     if (state.planChatDay !== today) {
+       state.planChatDay = today;
+       state.planChatRounds = 0;
+@@ -2122,14 +2192,16 @@
+       if (invalidDraft) {
+         draftErrorKey = "error.plan_draft_invalid";
+       } else if (candidates.length > 0) {
+-        draft = {
+-          items: candidates.slice(0, 2).map((candidate, index) => ({
++        const items = mergeMockPlanDraft(candidates.slice(0, 2).map((candidate, index) => ({
+             taskId: candidate.taskId,
+             bucket: index === 0 ? ("must" as Bucket) : ("want" as Bucket),
+             plannedMin: index === 0 ? 25 : 15,
+-          })),
++          })), snapshot);
++        if (items) draft = {
++          items,
+           note: "先从最要紧的一件开始，其余留到有余力时。",
+         };
++        else draftErrorKey = "error.plan_draft_invalid";
+       }
+     }
+ 

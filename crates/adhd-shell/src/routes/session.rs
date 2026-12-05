@@ -1,19 +1,18 @@
 //! session 命名空间：6 条命令。
 //!
-//! 产品硬约束：**没有任何「失败」结束语义**。四种 `EndReason` 全部计入正向证据。
+//! 产品硬约束：**没有任何「失败」结束语义**。正常结束计入正向证据，Starting 停止则取消不入账。
 //! `start` 幂等性由 `sessions::start_in_tx` 保证——已有进行中会话时返回 E003 并附
 //! 二选一提示（前端的「继续上一个 / 结束它再开始」）。
 
 use adhd_domain::error::{AppError, ErrorCode};
 use adhd_domain::evidence::EvidenceKind;
-use adhd_domain::ids::{EvidenceId, SessionId, StepId, TaskId};
-use adhd_domain::session::{EndReason, Session};
+use adhd_domain::ids::{EvidenceId, SessionId, TaskId};
+use adhd_domain::session::{EndReason, Session, SessionEvent, SessionState};
 use adhd_store::repo::sessions::{self, FinishSession, NewSession};
 use serde::{Deserialize, Serialize};
 
 use crate::app_context::AppContext;
 use crate::events::topic;
-use crate::scheduler::elapsed_sec;
 
 /// 前端提交的结束结果（`FinishOutcome`，见 api-docs §5）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,84 +69,86 @@ pub async fn start(
     step_index: u16,
     planned_min: u16,
 ) -> Result<Session, AppError> {
+    start_with_expected(ctx, task_id, step_index, planned_min, None).await
+}
+
+/// 卡点入口可提供点击时的活动 ID；结束旧段和启动新段在同一写事务内完成。
+pub async fn start_with_expected(
+    ctx: &AppContext,
+    task_id: TaskId,
+    step_index: u16,
+    planned_min: u16,
+    expected_active_id: Option<SessionId>,
+) -> Result<Session, AppError> {
     if planned_min == 0 {
         return Err(AppError::new(ErrorCode::E001).with_detail("planned_min 必须大于 0"));
     }
     let planned_sec = u32::from(planned_min) * 60;
     let planned_sec = planned_sec.clamp(Session::MIN_PLANNED_SEC, Session::MAX_PLANNED_SEC);
 
-    // 解析 step_index → step_id（取第 N 个步骤；越界视为没有关联步骤）
-    let step_id: Option<StepId> = ctx
-        .db
-        .read(move |conn| {
-            let steps = adhd_store::repo::steps::list_by_task(conn, task_id)?;
-            Ok(steps.get(usize::from(step_index)).map(|s| s.id))
-        })
-        .map_err(AppError::from)?;
-
-    let new = NewSession {
-        id: SessionId::new(),
-        task_id,
-        step_id,
-        planned_sec,
-        started_at: ctx.clock.now(),
-        continue_of: None,
-    };
+    let mut timing = ctx.session_ops.lock()?;
     let now = ctx.clock.now();
-    let session = ctx
-        .db
-        .write_tx_ret(move |tx| sessions::start_in_tx(tx, &new, now))?;
+    let mono_now = ctx.clock.elapsed_ms();
+    let sample = timing.clone();
+    let crypto = ctx.crypto.clone();
+    let result = ctx.db.write_tx_ret(move |tx| {
+        // 解析步骤与启动在同一事务，越界视为没有关联步骤。
+        let steps = adhd_store::repo::steps::list_by_task(tx, task_id)?;
+        let new = NewSession {
+            id: SessionId::new(), task_id,
+            step_id: if expected_active_id.is_some() {
+                steps.iter().find(|step| step.completed_at.is_none()).map(|step| step.id)
+            } else {
+                steps.get(usize::from(step_index)).map(|step| step.id)
+            },
+            planned_sec, started_at: now, continue_of: None,
+        };
+        let actual = sessions::active(tx)?.as_ref()
+            .map(|old| sample.elapsed_sec(old, mono_now)).unwrap_or(0);
+        let (session, old_task_id) = sessions::start_with_expected_in_tx(
+            tx, &new, expected_active_id, actual, &crypto, now,
+        )?;
+        let mut task_ids = vec![task_id];
+        if let Some(old) = old_task_id.filter(|old| *old != task_id) {
+            task_ids.insert(0, old);
+        }
+        let mut tasks = Vec::new();
+        let mut plans = Vec::new();
+        for id in task_ids {
+            tasks.push(adhd_store::repo::tasks::get(tx, id)?);
+            for plan in adhd_store::repo::plans::list_by_task(tx, id)? {
+                if !plans.iter().any(|known: &adhd_domain::plan::DayPlan| known.date == plan.date) {
+                    plans.push(plan);
+                }
+            }
+        }
+        Ok((session, tasks, plans))
+    });
+    let (session, tasks, plans) = timing.committed(result)?;
+    timing.register(&session, mono_now);
 
-    ctx.bus.emit_topic(
-        topic::TASK_CHANGED,
-        serde_json::json!({ "taskId": task_id.to_string(), "status": "active" }),
-    );
-    // 载荷与调度器的 1Hz 心跳保持同一形状：消费方只写一套解析逻辑，
-    // 少任何一个字段都会让 `remainingSec + overtimeSec` 算出 NaN。
-    ctx.bus.emit_topic(
-        topic::SESSION_TICK,
-        serde_json::json!({
-            "hasSession": true,
-            "sessionId": session.id.to_string(),
-            "remainingSec": session.planned_sec,
-            "overtimeSec": 0,
-            "overtime": false,
-            "state": session.state.as_str(),
-        }),
-    );
+    for task in tasks {
+        ctx.bus.emit_topic(topic::TASK_CHANGED,
+            serde_json::json!({ "taskId": task.id.to_string(), "status": task.status.as_str() }));
+    }
+    for plan in plans {
+        ctx.bus.emit_topic(topic::PLAN_CHANGED, &plan);
+    }
+    publish_current(ctx, Some(&session), 0);
     Ok(session)
 }
 
 /// 暂停（幂等）。
 pub async fn pause(ctx: &AppContext, id: SessionId) -> Result<Session, AppError> {
-    advance_from_starting(ctx, id).await?;
-    apply_event(ctx, id, adhd_domain::session::SessionEvent::Pause).await
+    apply_event(ctx, id, SessionEvent::Pause).await
 }
 
 /// 继续（幂等）。
 pub async fn resume(ctx: &AppContext, id: SessionId) -> Result<Session, AppError> {
-    advance_from_starting(ctx, id).await?;
-    apply_event(ctx, id, adhd_domain::session::SessionEvent::Resume).await
+    apply_event(ctx, id, SessionEvent::Resume).await
 }
 
-/// `Starting` 是 3 秒可取消缓冲期；用户一旦主动操作（暂停 / 继续 / 延长），
-/// 语义上就已经越过了缓冲期，先把状态推进到 `Running` 再应用事件。
-async fn advance_from_starting(ctx: &AppContext, id: SessionId) -> Result<(), AppError> {
-    let now = ctx.clock.now();
-    let state = ctx
-        .db
-        .read(move |conn| sessions::get(conn, id))
-        .map(|s| s.state)?;
-    if state == adhd_domain::session::SessionState::Starting {
-        ctx.db.write_tx(move |tx| {
-            sessions::apply_event_in_tx(tx, id, adhd_domain::session::SessionEvent::Start, 0, now)
-                .map(|_| ())
-        })?;
-    }
-    Ok(())
-}
-
-/// 结束会话：同事务写 sessions + evidence + tasks.updated_at。
+/// 结束会话：事务内重读 Starting 取消资格，再广播实际任务状态与引用它的完整计划。
 pub async fn finish(
     ctx: &AppContext,
     id: SessionId,
@@ -157,35 +158,37 @@ pub async fn finish(
     let reason = outcome.kind.to_end_reason();
     let evidence_kind = outcome.kind.to_evidence_kind();
 
-    // 实际时长只累计真正在跑的区间：暂停期间已用量冻结，恢复后从新起点继续。
+    let mut timing = ctx.session_ops.lock()?;
     let now = ctx.clock.now();
-    let actual_sec = ctx
-        .db
-        .read(move |conn| sessions::get(conn, id))
-        .map(|s| elapsed_sec(&s, now))
-        .unwrap_or(0);
-
-    let req = FinishSession {
-        session_id: id,
-        reason,
-        actual_sec,
-        evidence_id: EvidenceId::new(),
-        evidence_kind: Some(evidence_kind),
-        note,
-    };
+    let mono_now = ctx.clock.elapsed_ms();
+    let sample = timing.clone();
     let crypto = ctx.crypto.clone();
-    let session = ctx
+    let result = ctx
         .db
-        .write_tx_ret(move |tx| sessions::finish_in_tx(tx, &req, &crypto, now))?;
+        .write_tx_ret(move |tx| {
+            let current = sessions::get(tx, id)?;
+            let req = FinishSession {
+                session_id: id, reason, actual_sec: sample.elapsed_sec(&current, mono_now),
+                evidence_id: EvidenceId::new(), evidence_kind: Some(evidence_kind), note,
+            };
+            let session = sessions::finish_in_tx(tx, &req, &crypto, now)?;
+            let task_status = adhd_store::repo::tasks::get(tx, session.task_id)?.status;
+            let plans = adhd_store::repo::plans::list_by_task(tx, session.task_id)?;
+            let active = sessions::active(tx)?;
+            Ok((session, task_status, plans, active))
+        });
+    let (session, task_status, plans, active) = timing.committed(result)?;
+    timing.clear(id);
 
     ctx.bus.emit_topic(
         topic::TASK_CHANGED,
-        serde_json::json!({ "taskId": session.task_id.to_string(), "status": "ready" }),
+        serde_json::json!({ "taskId": session.task_id.to_string(), "status": task_status.as_str() }),
     );
-    ctx.bus.emit_topic(
-        topic::SESSION_TICK,
-        serde_json::json!({ "hasSession": false, "remainingSec": 0, "overtimeSec": 0 }),
-    );
+    for plan in plans {
+        ctx.bus.emit_topic(topic::PLAN_CHANGED, &plan);
+    }
+    let elapsed = active.as_ref().map(|active| timing.elapsed_sec(active, mono_now)).unwrap_or(0);
+    publish_current(ctx, active.as_ref(), elapsed);
     Ok(session)
 }
 
@@ -194,14 +197,26 @@ pub async fn extend(ctx: &AppContext, id: SessionId, add_min: u16) -> Result<Ses
     if add_min != 5 && add_min != 10 {
         return Err(AppError::new(ErrorCode::E001).with_detail("add_min 只能是 5 或 10"));
     }
+    let mut timing = ctx.session_ops.lock()?;
     let now = ctx.clock.now();
-    ctx.db
-        .write_tx_ret(move |tx| sessions::extend_in_tx(tx, id, add_min, now))
-        .map_err(AppError::from)
+    let mono_now = ctx.clock.elapsed_ms();
+    let sample = timing.clone();
+    let result = ctx.db.write_tx_ret(move |tx| {
+        let current = sessions::get(tx, id)?;
+        if current.state == SessionState::Starting {
+            sessions::apply_event_in_tx(tx, id, SessionEvent::Start, sample.elapsed_sec(&current, mono_now), now)?;
+        }
+        sessions::extend_in_tx(tx, id, add_min, now)
+    });
+    let session = timing.committed(result)?;
+    let elapsed = timing.elapsed_sec(&session, mono_now);
+    publish_current(ctx, Some(&session), elapsed);
+    Ok(session)
 }
 
 /// 当前进行中的会话（无则 `None`）。
 pub async fn active(ctx: &AppContext) -> Result<Option<Session>, AppError> {
+    let _timing = ctx.session_ops.lock()?;
     ctx.db
         .read(sessions::active)
         .map_err(AppError::from)
@@ -211,33 +226,61 @@ pub async fn active(ctx: &AppContext) -> Result<Option<Session>, AppError> {
 async fn apply_event(
     ctx: &AppContext,
     id: SessionId,
-    event: adhd_domain::session::SessionEvent,
+    event: SessionEvent,
 ) -> Result<Session, AppError> {
+    let mut timing = ctx.session_ops.lock()?;
     let now = ctx.clock.now();
-    // 先读出当前会话算出已用秒数，再在事务里应用事件（保证实际时长连续）。
-    let actual_sec = ctx
-        .db
-        .read(move |conn| sessions::get(conn, id))
-        .map(|s| elapsed_sec(&s, now))
-        .unwrap_or(0);
-    let session = ctx
-        .db
-        .write_tx_ret(move |tx| sessions::apply_event_in_tx(tx, id, event, actual_sec, now))?;
-    // 与调度器 1Hz 心跳保持同一形状：消费方只写一套解析逻辑。
-    // 暂停时 `elapsed_sec` 返回冻结值，剩余时间因此保持不变。
-    let elapsed = elapsed_sec(&session, now);
+    let mono_now = ctx.clock.elapsed_ms();
+    let sample = timing.clone();
+    let result = ctx.db.write_tx_ret(move |tx| {
+        let current = sessions::get(tx, id)?;
+        let actual_sec = sample.elapsed_sec(&current, mono_now);
+        // 主动操作越过缓冲期与后续事件合并事务，后续失败则一起回滚。
+        if current.state == SessionState::Starting {
+            sessions::apply_event_in_tx(tx, id, SessionEvent::Start, actual_sec, now)?;
+        }
+        let session = sessions::apply_event_in_tx(tx, id, event, actual_sec, now)?;
+        let resuming = current.state == SessionState::Paused && session.state == SessionState::Running;
+        Ok((session, resuming))
+    });
+    let (session, resuming) = timing.committed(result)?;
+    if resuming {
+        timing.register(&session, mono_now);
+    } else if session.state == SessionState::Paused {
+        timing.clear(id);
+    }
+    let elapsed = timing.elapsed_sec(&session, mono_now);
+    publish_current(ctx, Some(&session), elapsed);
+    Ok(session)
+}
+
+/// 事务已提交后立即同步各窗口；平台发布失败不改变已成功的写操作结果。
+fn publish_current(ctx: &AppContext, session: Option<&Session>, elapsed: u32) {
+    let Some(session) = session else {
+        ctx.bus.emit_topic(topic::SESSION_TICK,
+            serde_json::json!({ "hasSession": false, "remainingSec": 0, "overtimeSec": 0,
+                "plannedSec": 0, "actualSec": 0 }));
+        if let Err(error) = crate::scheduler::publish_bar_state(ctx, None) {
+            tracing::warn!(code = error.code.as_str(), "idle bar publication failed");
+        }
+        return;
+    };
     ctx.bus.emit_topic(
         topic::SESSION_TICK,
         serde_json::json!({
             "hasSession": true,
-            "sessionId": id.to_string(),
+            "sessionId": session.id.to_string(),
+            "plannedSec": session.planned_sec,
+            "actualSec": elapsed,
             "remainingSec": session.remaining_sec(elapsed),
             "overtimeSec": session.overtime_sec(elapsed),
             "overtime": elapsed >= session.planned_sec,
             "state": session.state.as_str(),
         }),
     );
-    Ok(session)
+    if let Err(error) = crate::scheduler::publish_bar_state(ctx, Some((session, elapsed))) {
+        tracing::warn!(code = error.code.as_str(), "session bar publication failed");
+    }
 }
 
 fn clamp_note(note: &str) -> String {
@@ -252,6 +295,7 @@ fn clamp_note(note: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_support::fixture;
+    use adhd_domain::ids::StepId;
     use adhd_domain::session::SessionState;
     use adhd_domain::task::{CaptureSource, TaskStatus};
     use adhd_store::repo::tasks::{insert_in_tx, NewTask};
@@ -282,6 +326,41 @@ mod tests {
         id
     }
 
+    fn seed_steps(ctx: &AppContext, task: TaskId, count: u16) {
+        let now = ctx.clock.now();
+        ctx.db.write_tx(move |tx| {
+            for seq in 0..count {
+                adhd_store::repo::steps::insert_in_tx(tx, &adhd_domain::task::Step {
+                    id: StepId::new(),
+                    task_id: task,
+                    seq,
+                    action: "写一段".into(),
+                    done_when: None,
+                    est_min: 5,
+                    kind: adhd_domain::task::StepKind::Physical,
+                    hint: None,
+                    completed_at: None,
+                }, now)?;
+            }
+            Ok(())
+        }).unwrap();
+    }
+
+    fn seed_plan(ctx: &AppContext, day: u32, tasks: &[TaskId]) -> adhd_domain::Date {
+        let date = adhd_domain::Date::from_ymd_opt(2026, 12, day).unwrap();
+        let now = ctx.clock.now();
+        let items: Vec<_> = tasks.iter().map(|task_id| adhd_domain::plan::PlanItemInput {
+            task_id: *task_id,
+            bucket: adhd_domain::plan::Bucket::Must,
+            planned_min: 10,
+        }).collect();
+        ctx.db.write_tx(move |tx| {
+            adhd_store::repo::plans::set_energy_in_tx(tx, date, adhd_domain::plan::EnergyLevel::E2, now)?;
+            adhd_store::repo::plans::set_items_in_tx(tx, date, &items, now)
+        }).unwrap();
+        date
+    }
+
     #[tokio::test]
     async fn start_creates_session_and_marks_task_active() {
         let f = fixture();
@@ -305,6 +384,179 @@ mod tests {
         start(&f.ctx, task, 0, 10).await.unwrap();
         let err = start(&f.ctx, task, 0, 10).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::E003, "已有进行中会话必须冲突");
+    }
+
+    #[tokio::test]
+    async fn blocker_switch_records_each_state_and_selects_first_incomplete_step() {
+        for state in [SessionState::Starting, SessionState::Running, SessionState::Paused, SessionState::Overtime] {
+            let (f, clock) = crate::test_support::fixture_with_clock();
+            let task = seed_task(&f.ctx);
+            seed_steps(&f.ctx, task, 3);
+            let steps = f.ctx.db.read(|conn| adhd_store::repo::steps::list_by_task(conn, task)).unwrap();
+            let first = steps[0].id;
+            let now = f.ctx.clock.now();
+            f.ctx.db.write_tx(move |tx| adhd_store::repo::steps::complete_in_tx(tx, first, now).map(|_| ())).unwrap();
+            let old = start(&f.ctx, task, 2, 1).await.unwrap();
+            let expected_sec = match state {
+                SessionState::Starting => { clock.advance_secs(2); 0 }
+                SessionState::Running => { clock.advance_secs(30); crate::scheduler::tick_once(&f.ctx).unwrap(); 30 }
+                SessionState::Paused => {
+                    clock.advance_secs(30); pause(&f.ctx, old.id).await.unwrap();
+                    clock.advance_secs(300); 30
+                }
+                SessionState::Overtime => { clock.advance_secs(75); crate::scheduler::tick_once(&f.ctx).unwrap(); crate::scheduler::tick_once(&f.ctx).unwrap(); 75 }
+                _ => unreachable!(),
+            };
+            assert_eq!(active(&f.ctx).await.unwrap().unwrap().state, state);
+            let mut rx = f.ctx.bus.subscribe();
+            let next = start_with_expected(&f.ctx, task, 0, 2, Some(old.id)).await.unwrap();
+            assert_eq!(next.continue_of, Some(old.id));
+            assert_eq!(next.planned_sec, 120);
+            assert_eq!(next.step_id, Some(steps[1].id));
+            let finished = f.ctx.db.read(move |conn| sessions::get(conn, old.id)).unwrap();
+            assert_eq!(finished.actual_sec, expected_sec);
+            assert_eq!(finished.ended_reason, Some(EndReason::Switch));
+            assert_eq!(finished.state, SessionState::Finished);
+            let evidence: i64 = f.ctx.db.read(|conn| Ok(conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?)).unwrap();
+            assert_eq!(evidence, if state == SessionState::Starting { 0 } else { 1 });
+            let task_event = rx.try_recv().unwrap();
+            assert_eq!(task_event.topic, topic::TASK_CHANGED);
+            assert_eq!(task_event.payload["status"], "active", "同任务不能播中间 Ready");
+            let tick = rx.try_recv().unwrap();
+            assert_eq!(tick.topic, topic::SESSION_TICK);
+            assert_eq!(tick.payload["sessionId"], next.id.to_string());
+            assert_eq!(tick.payload["plannedSec"], 120);
+            assert_eq!(tick.payload["actualSec"], 0);
+            let bar = rx.try_recv().unwrap();
+            assert_eq!(bar.topic, topic::BAR_STATE);
+            assert_eq!(bar.payload["sessionId"], next.id.to_string());
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn cross_task_switch_emits_final_tasks_and_complete_deduplicated_plans() {
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let old_task = seed_task(&f.ctx);
+        let target = seed_task(&f.ctx);
+        let dates = [seed_plan(&f.ctx, 4, &[old_task, target]), seed_plan(&f.ctx, 5, &[old_task])];
+        let old = start(&f.ctx, old_task, 0, 5).await.unwrap();
+        clock.advance_secs(10);
+        crate::scheduler::tick_once(&f.ctx).unwrap();
+        let mut rx = f.ctx.bus.subscribe();
+        let next = start_with_expected(&f.ctx, target, 0, 7, Some(old.id)).await.unwrap();
+        assert_eq!(next.planned_sec, 420);
+        let old_event = rx.try_recv().unwrap();
+        assert_eq!(old_event.payload["taskId"], old_task.to_string());
+        assert_eq!(old_event.payload["status"], "ready");
+        let target_event = rx.try_recv().unwrap();
+        assert_eq!(target_event.payload["taskId"], target.to_string());
+        assert_eq!(target_event.payload["status"], "active");
+        let mut actual_dates = Vec::new();
+        for _ in 0..2 {
+            let event = rx.try_recv().unwrap();
+            assert_eq!(event.topic, topic::PLAN_CHANGED);
+            let plan: adhd_domain::plan::DayPlan = serde_json::from_value(event.payload).unwrap();
+            assert_eq!(Some(plan.clone()), f.ctx.db.read(|conn| adhd_store::repo::plans::get(conn, plan.date)).unwrap());
+            actual_dates.push(plan.date);
+        }
+        actual_dates.sort();
+        assert_eq!(actual_dates, dates);
+        assert_eq!(rx.try_recv().unwrap().topic, topic::SESSION_TICK);
+        assert_eq!(rx.try_recv().unwrap().topic, topic::BAR_STATE);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_switch_rolls_back_old_progress_evidence_tasks_and_anchor() {
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let old_task = seed_task(&f.ctx);
+        let target = seed_task(&f.ctx);
+        let old = start(&f.ctx, old_task, 0, 10).await.unwrap();
+        clock.advance_secs(30);
+        crate::scheduler::tick_once(&f.ctx).unwrap();
+        let before = active(&f.ctx).await.unwrap().unwrap();
+        f.ctx.db.exec(|conn| {
+            conn.execute_batch("CREATE TRIGGER reject_new_session BEFORE INSERT ON sessions
+                BEGIN SELECT RAISE(ABORT, 'injected new session failure'); END;")?;
+            Ok(())
+        }).unwrap();
+        let mut rx = f.ctx.bus.subscribe();
+        assert_eq!(start_with_expected(&f.ctx, target, 0, 2, Some(old.id)).await.unwrap_err().code, ErrorCode::E004);
+        assert_eq!(active(&f.ctx).await.unwrap().unwrap(), before);
+        assert!(rx.try_recv().is_err(), "回滚不能发布成功事件");
+        let (old_status, target_status, count): (_, _, i64) = f.ctx.db.read(|conn| Ok((
+            adhd_store::repo::tasks::get(conn, old_task)?.status,
+            adhd_store::repo::tasks::get(conn, target)?.status,
+            conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?,
+        ))).unwrap();
+        assert_eq!(old_status, TaskStatus::Active);
+        assert_eq!(target_status, TaskStatus::Ready);
+        assert_eq!(count, 0);
+        clock.advance_secs(15);
+        assert_eq!(crate::scheduler::tick_once(&f.ctx).unwrap().remaining_sec, 555, "失败保留旧单调锚");
+    }
+
+    #[tokio::test]
+    async fn expected_id_mismatch_and_idle_are_zero_write_conflicts() {
+        let f = fixture();
+        let task = seed_task(&f.ctx);
+        let expected = SessionId::new();
+        assert_eq!(start_with_expected(&f.ctx, task, 0, 2, Some(expected)).await.unwrap_err().code, ErrorCode::E003);
+        assert!(active(&f.ctx).await.unwrap().is_none());
+        let old = start(&f.ctx, task, 0, 10).await.unwrap();
+        assert_eq!(start_with_expected(&f.ctx, task, 0, 2, Some(expected)).await.unwrap_err().code, ErrorCode::E003);
+        assert_eq!(active(&f.ctx).await.unwrap().unwrap(), old);
+    }
+
+    #[test]
+    fn concurrent_expected_switch_has_one_winner_and_preserves_new_anchor() {
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let task = seed_task(&f.ctx);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let old = runtime.block_on(start(&f.ctx, task, 0, 10)).unwrap();
+        clock.advance_secs(30);
+        crate::scheduler::tick_once(&f.ctx).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers: Vec<_> = (0..2).map(|_| {
+            let ctx = f.ctx.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                barrier.wait();
+                runtime.block_on(start_with_expected(&ctx, task, 0, 2, Some(old.id)))
+            })
+        }).collect();
+        barrier.wait();
+        let results: Vec<_> = workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(results.iter().filter(|result| result.as_ref().is_err_and(|error| error.code == ErrorCode::E003)).count(), 1);
+        let count: i64 = f.ctx.db.read(|conn| Ok(conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?)).unwrap();
+        assert_eq!(count, 1);
+        clock.advance_secs(15);
+        assert_eq!(crate::scheduler::tick_once(&f.ctx).unwrap().remaining_sec, 105);
+    }
+
+    #[tokio::test]
+    async fn old_finished_retry_publishes_current_tick_bar_and_keeps_new_anchor() {
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let task = seed_task(&f.ctx);
+        let old = start(&f.ctx, task, 0, 10).await.unwrap();
+        let next = start_with_expected(&f.ctx, task, 0, 2, Some(old.id)).await.unwrap();
+        clock.advance_secs(15);
+        let mut rx = f.ctx.bus.subscribe();
+        let finished = finish(&f.ctx, old.id, FinishOutcome { kind: FinishOutcomeKind::Completed, note: None }).await.unwrap();
+        assert_eq!(finished.ended_reason, Some(EndReason::Switch));
+        assert_eq!(rx.try_recv().unwrap().topic, topic::TASK_CHANGED);
+        let tick = rx.try_recv().unwrap();
+        assert_eq!(tick.payload["hasSession"], true);
+        assert_eq!(tick.payload["sessionId"], next.id.to_string());
+        assert_eq!(tick.payload["actualSec"], 15);
+        assert_eq!(tick.payload["plannedSec"], 120);
+        let bar = rx.try_recv().unwrap();
+        assert_eq!(bar.payload["sessionId"], next.id.to_string());
+        clock.advance_secs(5);
+        assert_eq!(crate::scheduler::tick_once(&f.ctx).unwrap().remaining_sec, 100);
     }
 
     #[tokio::test]
@@ -337,7 +589,69 @@ mod tests {
             .db
             .read(|c| adhd_store::repo::tasks::get(c, task))
             .unwrap();
-        assert_eq!(t.status, TaskStatus::Ready);
+        assert_eq!(t.status, TaskStatus::Done, "无步骤的做完了必须完成任务");
+    }
+
+    #[tokio::test]
+    async fn completed_steps_emit_actual_task_status_and_complete_referencing_plans() {
+        let f = fixture();
+        let task = seed_task(&f.ctx);
+        let other = seed_task(&f.ctx);
+        seed_steps(&f.ctx, task, 2);
+        let dates = [seed_plan(&f.ctx, 4, &[task, other]), seed_plan(&f.ctx, 5, &[task])];
+        seed_plan(&f.ctx, 6, &[other]);
+
+        for (index, expected) in [TaskStatus::Ready, TaskStatus::Done].into_iter().enumerate() {
+            let session = start(&f.ctx, task, index as u16, 5).await.unwrap();
+            let mut rx = f.ctx.bus.subscribe();
+            finish(&f.ctx, session.id, FinishOutcome {
+                kind: FinishOutcomeKind::Completed,
+                note: None,
+            }).await.unwrap();
+
+            let task_event = rx.try_recv().unwrap();
+            assert_eq!(task_event.topic, topic::TASK_CHANGED);
+            assert_eq!(task_event.payload["status"], expected.as_str());
+            assert_eq!(task_event.payload["taskId"], task.to_string());
+            let mut plan_dates = Vec::new();
+            for _ in 0..2 {
+                let event = rx.try_recv().unwrap();
+                assert_eq!(event.topic, topic::PLAN_CHANGED);
+                let plan: adhd_domain::plan::DayPlan = serde_json::from_value(event.payload)
+                    .expect("结束后的计划事件必须包含完整 DayPlan");
+                let stored = f.ctx.db.read(|conn| adhd_store::repo::plans::get(conn, plan.date))
+                    .unwrap().unwrap();
+                assert_eq!(plan, stored);
+                assert_eq!(plan.done_count, if expected == TaskStatus::Done { 1 } else { 0 });
+                assert_eq!(plan.items.iter().find(|item| item.task_id == task).unwrap().done,
+                    expected == TaskStatus::Done);
+                plan_dates.push(plan.date);
+            }
+            plan_dates.sort();
+            assert_eq!(plan_dates, dates, "只刷新所有引用该任务的计划");
+            let tick = rx.try_recv().unwrap();
+            assert_eq!(tick.topic, topic::SESSION_TICK);
+            assert_eq!(tick.payload["hasSession"], false);
+            assert_eq!(rx.try_recv().unwrap().topic, topic::BAR_STATE);
+            assert!(rx.try_recv().is_err(), "无关计划不应触发刷新");
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_finish_leaves_associated_step_open() {
+        let f = fixture();
+        let task = seed_task(&f.ctx);
+        seed_steps(&f.ctx, task, 1);
+        let session = start(&f.ctx, task, 0, 5).await.unwrap();
+        let mut rx = f.ctx.bus.subscribe();
+        finish(&f.ctx, session.id, FinishOutcome {
+            kind: FinishOutcomeKind::Partial,
+            note: None,
+        }).await.unwrap();
+        let steps = f.ctx.db.read(|conn| adhd_store::repo::steps::list_by_task(conn, task)).unwrap();
+        assert!(steps[0].completed_at.is_none());
+        assert_eq!(f.ctx.db.read(|conn| adhd_store::repo::tasks::get(conn, task)).unwrap().status, TaskStatus::Ready);
+        assert_eq!(rx.try_recv().unwrap().payload["status"], "ready");
     }
 
     #[tokio::test]
@@ -370,6 +684,10 @@ mod tests {
             let f = fixture();
             let task = seed_task(&f.ctx);
             let s = start(&f.ctx, task, 0, 10).await.unwrap();
+            let now = f.ctx.clock.now();
+            f.ctx.db.write_tx(move |tx| sessions::apply_event_in_tx(
+                tx, s.id, adhd_domain::session::SessionEvent::Start, 0, now,
+            ).map(|_| ())).unwrap();
             finish(
                 &f.ctx,
                 s.id,
@@ -407,6 +725,68 @@ mod tests {
             .read(|c| Ok(c.query_row("SELECT count(1) FROM evidence", [], |r| r.get(0))?))
             .unwrap();
         assert_eq!(count, 1, "重复结束不得重复记账");
+    }
+
+    #[tokio::test]
+    async fn starting_cancel_at_zero_one_or_two_seconds_restores_task_and_uses_clock_now() {
+        for seconds in 0..=2 {
+            for scheduled in [false, true] {
+                let (f, clock) = crate::test_support::fixture_with_clock();
+                let task = seed_task(&f.ctx);
+                seed_steps(&f.ctx, task, 1);
+                if scheduled { seed_plan(&f.ctx, 4, &[task]); }
+                let session = start(&f.ctx, task, 0, 10).await.unwrap();
+                clock.advance_secs(seconds);
+                let now = f.ctx.clock.now();
+                let outcome = FinishOutcome { kind: FinishOutcomeKind::StoppedHere, note: Some("取消".into()) };
+                let mut events = f.ctx.bus.subscribe();
+                let cancelled = finish(&f.ctx, session.id, outcome.clone()).await.unwrap();
+                assert_eq!(cancelled.state, SessionState::Finished);
+                assert_eq!(cancelled.actual_sec, 0);
+                assert_eq!(cancelled.ended_at, Some(now));
+                let expected = if scheduled { TaskStatus::Scheduled } else { TaskStatus::Ready };
+                assert_eq!(events.try_recv().unwrap().payload["status"], expected.as_str());
+                let stored = f.ctx.db.read(move |conn| adhd_store::repo::tasks::get(conn, task)).unwrap();
+                assert_eq!(stored.status, expected);
+                let steps = f.ctx.db.read(move |conn| adhd_store::repo::steps::list_by_task(conn, task)).unwrap();
+                assert!(steps[0].completed_at.is_none());
+                assert!(active(&f.ctx).await.unwrap().is_none());
+                clock.advance_secs(10);
+                assert_eq!(finish(&f.ctx, session.id, outcome).await.unwrap(), cancelled);
+                let count: i64 = f.ctx.db.read(|conn| Ok(conn.query_row("SELECT count(1) FROM evidence", [], |row| row.get(0))?)).unwrap();
+                assert_eq!(count, 0);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn running_stop_and_starting_completed_keep_positive_evidence_at_clock_now() {
+        for completed in [false, true] {
+            let (f, clock) = crate::test_support::fixture_with_clock();
+            let task = seed_task(&f.ctx);
+            seed_steps(&f.ctx, task, 1);
+            let session = start(&f.ctx, task, 0, 10).await.unwrap();
+            clock.advance_secs(if completed { 2 } else { 3 });
+            let now = f.ctx.clock.now();
+            if !completed {
+                f.ctx.db.write_tx(move |tx| sessions::apply_event_in_tx(
+                    tx, session.id, adhd_domain::session::SessionEvent::Start, 0, now,
+                ).map(|_| ())).unwrap();
+            }
+            let finished = finish(&f.ctx, session.id, FinishOutcome {
+                kind: if completed { FinishOutcomeKind::Completed } else { FinishOutcomeKind::StoppedHere },
+                note: None,
+            }).await.unwrap();
+            assert_eq!(finished.actual_sec, if completed { 2 } else { 3 });
+            assert_eq!(finished.ended_at, Some(now));
+            let (count, at): (i64, String) = f.ctx.db.read(|conn| Ok(conn.query_row(
+                "SELECT count(1), occurred_at FROM evidence", [], |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)).unwrap();
+            assert_eq!(count, 1);
+            assert_eq!(at, adhd_store::codec::fmt_ts(&now));
+            let stored = f.ctx.db.read(move |conn| adhd_store::repo::tasks::get(conn, task)).unwrap();
+            assert_eq!(stored.status, if completed { TaskStatus::Done } else { TaskStatus::Ready });
+        }
     }
 
     #[tokio::test]
@@ -497,5 +877,144 @@ mod tests {
             .read(|c| Ok(c.query_row("SELECT minutes FROM evidence", [], |r| r.get(0))?))
             .unwrap();
         assert_eq!(minutes, 1, "证据分钟数同样不能包含暂停时长");
+    }
+
+    #[tokio::test]
+    async fn monotonic_lifecycle_and_time_totals_ignore_wall_clock_jumps() {
+        for wall_jump in [-3600, 3600] {
+            let (f, clock) = crate::test_support::fixture_with_clock();
+            let task = seed_task(&f.ctx);
+            let session = start(&f.ctx, task, 0, 10).await.unwrap();
+            clock.advance_wall_secs(wall_jump);
+            clock.advance_monotonic_ms(2000);
+            let tick = crate::scheduler::tick_once(&f.ctx).unwrap();
+            assert_eq!(tick.state, Some(SessionState::Starting));
+            assert_eq!(tick.remaining_sec, 598);
+            clock.advance_monotonic_ms(1000);
+            assert_eq!(crate::scheduler::tick_once(&f.ctx).unwrap().state, Some(SessionState::Running));
+            clock.advance_monotonic_ms(57_000);
+            assert_eq!(crate::scheduler::tick_once(&f.ctx).unwrap().remaining_sec, 540);
+            let day = f.ctx.today_local();
+            let totals = crate::routes::time::overview(&f.ctx, adhd_domain::evidence::DateRange {
+                from: day, to: day,
+            }).await.unwrap();
+            assert_eq!(totals.total_actual_sec, 60, "时间页必须共享同一单调累计");
+            assert_eq!(pause(&f.ctx, session.id).await.unwrap().actual_sec, 60);
+            clock.advance_wall_secs(-2 * wall_jump);
+            clock.advance_monotonic_ms(600_000);
+            assert_eq!(pause(&f.ctx, session.id).await.unwrap().actual_sec, 60);
+            extend(&f.ctx, session.id, 5).await.unwrap();
+            resume(&f.ctx, session.id).await.unwrap();
+            clock.advance_monotonic_ms(10_000);
+            resume(&f.ctx.clone(), session.id).await.unwrap();
+            extend(&f.ctx, session.id, 5).await.unwrap();
+            clock.advance_wall_secs(wall_jump);
+            clock.advance_monotonic_ms(20_000);
+            assert_eq!(pause(&f.ctx, session.id).await.unwrap().actual_sec, 90,
+                "幂等 resume、extend 不能重建锚或计入暂停时间");
+            resume(&f.ctx, session.id).await.unwrap();
+            clock.advance_monotonic_ms(30_000);
+            let finished = finish(&f.ctx, session.id, FinishOutcome {
+                kind: FinishOutcomeKind::Partial, note: None,
+            }).await.unwrap();
+            assert_eq!(finished.actual_sec, 120);
+            let minutes: u32 = f.ctx.db.read(|conn| Ok(conn.query_row(
+                "SELECT minutes FROM evidence", [], |row| row.get(0),
+            )?)).unwrap();
+            assert_eq!(minutes, 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_starting_pause_and_finish_roll_back_without_retiring_anchor() {
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let task = seed_task(&f.ctx);
+        let session = start(&f.ctx, task, 0, 10).await.unwrap();
+        f.ctx.db.exec(|conn| {
+            conn.execute_batch("CREATE TRIGGER reject_pause BEFORE UPDATE OF state ON sessions
+                WHEN NEW.state = 'paused' BEGIN SELECT RAISE(ABORT, 'injected pause failure'); END;")?;
+            Ok(())
+        }).unwrap();
+        clock.advance_monotonic_ms(2000);
+        assert_eq!(pause(&f.ctx, session.id).await.unwrap_err().code, ErrorCode::E004);
+        let stored = active(&f.ctx).await.unwrap().unwrap();
+        assert_eq!(stored.state, SessionState::Starting, "合并的 Start 也须回滚");
+        assert_eq!(stored.actual_sec, 0);
+        assert_eq!(crate::scheduler::tick_once(&f.ctx).unwrap().remaining_sec, 598);
+        f.ctx.db.exec(|conn| {
+            conn.execute_batch("DROP TRIGGER reject_pause;
+                CREATE TRIGGER reject_evidence BEFORE INSERT ON evidence
+                BEGIN SELECT RAISE(ABORT, 'injected evidence failure'); END;")?;
+            Ok(())
+        }).unwrap();
+        clock.advance_monotonic_ms(58_000);
+        crate::scheduler::tick_once(&f.ctx).unwrap();
+        let outcome = FinishOutcome { kind: FinishOutcomeKind::Partial, note: None };
+        assert_eq!(finish(&f.ctx, session.id, outcome.clone()).await.unwrap_err().code, ErrorCode::E004);
+        assert_eq!(active(&f.ctx).await.unwrap().unwrap().state, SessionState::Running);
+        f.ctx.db.exec(|conn| { conn.execute_batch("DROP TRIGGER reject_evidence;")?; Ok(()) }).unwrap();
+        clock.advance_monotonic_ms(30_000);
+        assert_eq!(finish(&f.ctx, session.id, outcome).await.unwrap().actual_sec, 90);
+    }
+
+    #[tokio::test]
+    async fn missing_finish_does_not_swallow_read_error_or_clear_another_session_anchor() {
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let task = seed_task(&f.ctx);
+        let old = start(&f.ctx, task, 0, 10).await.unwrap();
+        let outcome = FinishOutcome { kind: FinishOutcomeKind::Partial, note: None };
+        finish(&f.ctx, old.id, outcome.clone()).await.unwrap();
+        let current = start(&f.ctx, task, 0, 10).await.unwrap();
+        clock.advance_monotonic_ms(60_000);
+        crate::scheduler::tick_once(&f.ctx).unwrap();
+        assert_eq!(finish(&f.ctx, SessionId::new(), outcome.clone()).await.unwrap_err().code, ErrorCode::E002);
+        finish(&f.ctx, old.id, outcome.clone()).await.unwrap();
+        assert_eq!(finish(&f.ctx, current.id, outcome).await.unwrap().actual_sec, 60,
+            "旧会话幂等 finish 不能清除新会话锚");
+    }
+
+    #[tokio::test]
+    async fn reopened_context_cannot_recreate_running_anchor_from_read() {
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let task = seed_task(&f.ctx);
+        let session = start(&f.ctx, task, 0, 10).await.unwrap();
+        clock.advance_secs(3);
+        crate::scheduler::tick_once(&f.ctx).unwrap();
+        let ctx = AppContext::new(f.db(), f.ctx.settings_now(), f.ctx.platform.clone(), f.ctx.clock.clone(), f.crypto());
+        clock.advance_secs(3600);
+        assert_eq!(active(&ctx).await.unwrap().unwrap().id, session.id);
+        let tick = crate::scheduler::tick_once(&ctx).unwrap();
+        assert_eq!(tick.remaining_sec, 600, "无锚不能按旧 started_at 或读取时刻补建");
+        assert_eq!(tick.state, Some(SessionState::Running));
+        assert_eq!(pause(&ctx, session.id).await.unwrap().actual_sec, 0);
+        resume(&ctx, session.id).await.unwrap();
+        clock.advance_monotonic_ms(60_000);
+        assert_eq!(pause(&ctx, session.id).await.unwrap().actual_sec, 60, "仅显式恢复建立新锚");
+    }
+
+    #[test]
+    fn concurrent_start_commits_and_registers_one_shared_anchor() {
+        let (f, clock) = crate::test_support::fixture_with_clock();
+        let task = seed_task(&f.ctx);
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers: Vec<_> = (0..2).map(|_| {
+            let ctx = f.ctx.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                barrier.wait();
+                runtime.block_on(start(&ctx, task, 0, 10))
+            })
+        }).collect();
+        barrier.wait();
+        let results: Vec<_> = workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(results.iter().filter(|result| result.as_ref().is_err_and(|error| error.code == ErrorCode::E003)).count(), 1);
+        clock.advance_wall_secs(-3600);
+        clock.advance_monotonic_ms(60_000);
+        let tick = crate::scheduler::tick_once(&f.ctx.clone()).unwrap();
+        assert_eq!(tick.remaining_sec, 540, "失败的并发 start 不能覆盖赢家的锚");
+        let active = f.ctx.db.read(sessions::active).unwrap().unwrap();
+        assert_eq!(active.state, SessionState::Running);
     }
 }

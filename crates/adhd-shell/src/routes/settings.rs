@@ -117,14 +117,20 @@ pub async fn set(ctx: &AppContext, patch: SettingsPatch) -> Result<AppSettings, 
         return Err(AppError::from(err));
     }
 
-    // 落库成功后才注销旧键并更新缓存
+    // 在返回或等待平台动作之前发布新设置并让旧云请求票据失效。
+    // 开关发布与提醒准入共享短锁，同一轮调度内关闭/开启也会重置周期。
+    ctx.replace_settings(next.clone());
+    if previous.cloud_llm_enabled && !next.cloud_llm_enabled {
+        ctx.invalidate_ai_requests();
+    }
+
+    // 落库成功后才注销旧键
     for (action, _) in &hotkey_changes {
         let _ = ctx
             .platform
             .unregister_hotkey(action_accel(&previous, action))
             .await;
     }
-    ctx.settings.replace(next.clone());
     ctx.bus
         .emit_topic(topic::SETTINGS_CHANGED, serde_json::json!({ "keys": keys }));
 
@@ -182,6 +188,10 @@ pub async fn set_consent(
     ctx.db.write_tx(move |tx| {
         consents::set_in_tx(tx, consent_id, &version_for_write, granted, now)
     })?;
+
+    if consent_id == ConsentId::CloudLlm && !granted {
+        ctx.invalidate_ai_requests();
+    }
 
     // 云端 AI 的同意与 `cloud_llm_enabled` 是两道闸；撤回同意必须同步关掉开关。
     if consent_id == ConsentId::CloudLlm && !granted {
@@ -560,6 +570,8 @@ mod tests {
         .unwrap();
         assert!(get(&f.ctx).await.unwrap().settings.cloud_llm_enabled);
 
+        let epoch = f.ctx.ai_authorization_epoch();
+
         set_consent(
             &f.ctx,
             ConsentId::CloudLlm,
@@ -572,5 +584,23 @@ mod tests {
             !get(&f.ctx).await.unwrap().settings.cloud_llm_enabled,
             "撤回同意必须同步关闭云端开关"
         );
+        assert!(f.ctx.ai_authorization_epoch() > epoch);
+    }
+
+    #[tokio::test]
+    async fn disabling_cloud_switch_invalidates_existing_requests() {
+        let f = fixture();
+        let epoch = f.ctx.ai_authorization_epoch();
+        set(&f.ctx, SettingsPatch {
+            cloud_llm_enabled: Some(false),
+            ..Default::default()
+        }).await.unwrap();
+        assert!(f.ctx.ai_authorization_epoch() > epoch);
+        let closed_epoch = f.ctx.ai_authorization_epoch();
+        set(&f.ctx, SettingsPatch {
+            font_scale: Some(1.1),
+            ..Default::default()
+        }).await.unwrap();
+        assert_eq!(f.ctx.ai_authorization_epoch(), closed_epoch);
     }
 }

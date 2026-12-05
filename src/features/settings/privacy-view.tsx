@@ -1,3 +1,4 @@
+import { useDataGuard } from "../../store/data.store";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 
@@ -23,6 +24,7 @@ import { useUiStore } from "../../store/ui.store";
 
 /** 隐私：导出、删除、授权状态与固定声明。 */
 export function PrivacyView() {
+  const isCurrent = useDataGuard();
   const consents = useSettingsStore((state) => state.consents);
   const openConsent = useUiStore((state) => state.openConsent);
   const [format, setFormat] = useState<"json" | "markdown">("json");
@@ -34,15 +36,18 @@ export function PrivacyView() {
   const [token, setToken] = useState("");
 
   async function exportData(): Promise<void> {
+    if (!isCurrent()) return;
     setBusy(true);
     setError(null);
     try {
       const exported = await ipc.privacyExport({ format }, includeSensitive);
+      if (!isCurrent()) return;
       setResult(exported);
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 
@@ -51,22 +56,19 @@ export function PrivacyView() {
   const deleteConfirmToken = useSettingsStore((state) => state.deleteConfirmToken);
 
   async function deleteAll(): Promise<void> {
-    if (!deleteConfirmToken || token !== deleteConfirmToken || busy) return;
+    if (!isCurrent() || !deleteConfirmToken || token !== deleteConfirmToken || busy) return;
     setBusy(true);
     setError(null);
     try {
       await ipc.privacyDeleteAll({ token, scope: "all" });
-      useSettingsStore.getState().resetConsents();
-      setDeleteOpen(false);
-      setToken("");
-      setResult(null);
-      // 设置窗只重新读取设置；其余窗口通过 task/plan/settings 事件各自刷新。
-      await useSettingsStore.getState().load();
+      // 删除事件先于成功回包，Providers 已按新世代重建并刷新设置。
+      // 这里只允许不含旧业务内容的成功提示，不由旧组件继续写新世代状态。
       useUiStore.getState().showToast("已删除本机保存的全部数据。");
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 

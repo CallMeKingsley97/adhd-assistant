@@ -18,17 +18,17 @@ export function formatClock(date: Date): string {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
-/** 绝对结束时间；跨午夜时附带 +1d 标记。 */
+/** 权威剩余秒在取样墙钟上的预计结束时间；跨日比较取样日与结束日。 */
 export function formatEndTime(
-  startedAt: string,
-  plannedSec: number,
+  sampledAt: string | number,
+  remainingSec: number,
 ): { time: string; crossesDay: boolean } {
-  const start = new Date(parseTs(startedAt));
-  const end = new Date(start.getTime() + Math.max(0, plannedSec) * 1000);
+  const sample = new Date(typeof sampledAt === "number" ? sampledAt : Date.parse(sampledAt));
+  const end = new Date(sample.getTime() + Math.max(0, remainingSec) * 1000);
   const crossesDay =
-    end.getFullYear() !== start.getFullYear() ||
-    end.getMonth() !== start.getMonth() ||
-    end.getDate() !== start.getDate();
+    end.getFullYear() !== sample.getFullYear() ||
+    end.getMonth() !== sample.getMonth() ||
+    end.getDate() !== sample.getDate();
   return { time: formatClock(end), crossesDay };
 }
 
@@ -65,6 +65,11 @@ export function localDateString(date = new Date()): string {
   const month = pad2(date.getMonth() + 1);
   const day = pad2(date.getDate());
   return `${year}-${month}-${day}`;
+}
+
+/** 下一个本地午夜；日历构造自然覆盖 DST 的 23/25 小时日。 */
+export function nextLocalMidnight(from = new Date()): Date {
+  return new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1);
 }
 
 export function dateOffsetString(days: number, from = new Date()): string {

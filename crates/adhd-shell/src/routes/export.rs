@@ -177,10 +177,6 @@ fn default_export_dir() -> std::path::PathBuf {
 async fn collect(ctx: &AppContext, include_sensitive: bool) -> Result<ExportBundle, AppError> {
     let now = ctx.clock.now();
     let crypto = ctx.crypto.clone();
-    let range = adhd_domain::evidence::DateRange {
-        from: now.date_naive() - chrono::Duration::days(365),
-        to: now.date_naive(),
-    };
 
     let (tasks, steps, sessions, plans, evidence) = ctx.db.read(move |conn| {
         // 不设 200 条上限：静默截断会让用户以为备份完整。
@@ -247,7 +243,7 @@ async fn collect(ctx: &AppContext, include_sensitive: bool) -> Result<ExportBund
             })
             .collect();
 
-        let evidence = adhd_store::repo::evidence::list_range_all(conn, &crypto, &range)?
+        let evidence = adhd_store::repo::evidence::list_all(conn, &crypto)?
             .into_iter()
             .map(|e| ExportEvidence {
                 kind: e.kind.as_str(),
@@ -528,5 +524,99 @@ mod tests {
         assert!(content.contains("打开文档"), "步骤内容必须真的写进去");
         assert!(content.contains("\"sessions\""), "导出必须包含会话记录");
         assert!(content.contains("\"plans\""), "导出必须包含每日计划");
+    }
+
+    #[tokio::test]
+    async fn both_formats_export_all_evidence_dates_and_respect_sensitive_flag() {
+        let (f, _clock) = crate::test_support::fixture_with_clock();
+        let now = f.ctx.clock.now();
+        let task = adhd_domain::ids::TaskId::new();
+        let crypto = f.crypto();
+        let mut expected: Vec<_> = (0..205).map(|index| {
+            let at = match index {
+                0 => now - chrono::Duration::days(800),
+                204 => now + chrono::Duration::days(500),
+                _ => now,
+            };
+            (adhd_domain::ids::EvidenceId::new(), at)
+        }).collect();
+        let inserted = expected.clone();
+        f.db().write_tx(move |tx| {
+            adhd_store::repo::tasks::insert_in_tx(tx, &crypto, &adhd_store::repo::tasks::NewTask {
+                id: task, title: "隔离导出任务", raw_input: Some("仅敏感导出可见的原文"),
+                status: TaskStatus::Ready, source: adhd_domain::task::CaptureSource::Manual,
+                locale: "zh-CN", granularity: None, est_min: None, inference: None, created_at: now,
+            })?;
+            for (id, occurred_at) in inserted {
+                adhd_store::repo::evidence::insert_in_tx(tx, &crypto, &adhd_store::repo::evidence::NewEvidence {
+                    id, kind: EvidenceKind::PartialProgress, task_id: Some(task), session_id: None,
+                    minutes: Some(1), note: Some("仅敏感导出可见的备注"), occurred_at,
+                })?;
+            }
+            Ok(())
+        }).unwrap();
+        expected.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| right.0.to_string().cmp(&left.0.to_string())));
+        let expected_times: Vec<_> = expected.iter().map(|(_, at)| adhd_store::codec::fmt_ts(at)).collect();
+        for format in [ExportFormat::Json, ExportFormat::Markdown] {
+            for sensitive in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let result = export(&f.ctx, ExportPath {
+                    format, dest: Some(dir.path().to_string_lossy().to_string()),
+                }, sensitive).await.unwrap();
+                let content = std::fs::read_to_string(&result.path).unwrap();
+                assert_eq!(result.includes_sensitive, sensitive);
+                assert_eq!(result.bytes, content.len() as u64);
+                assert_eq!(content.contains("仅敏感导出可见的原文"), sensitive);
+                assert_eq!(content.contains("仅敏感导出可见的备注"), sensitive);
+                assert!(content.contains("隔离导出任务"));
+                match format {
+                    ExportFormat::Json => {
+                        let json: serde_json::Value = serde_json::from_str(&content).unwrap();
+                        let events = json["evidence"].as_array().unwrap();
+                        assert_eq!(events.len(), 205, "JSON必须包含旧记录、当天和未来记录，不能按日期或200条截断");
+                        assert_eq!(events.iter().map(|event| event["at"].as_str().unwrap()).collect::<Vec<_>>(),
+                            expected_times.iter().map(String::as_str).collect::<Vec<_>>());
+                        assert!(events.iter().all(|event| event.get("note").is_some() == sensitive));
+                        assert_eq!(json["tasks"][0].get("rawInput").is_some(), sensitive);
+                    }
+                    ExportFormat::Markdown => {
+                        let evidence = content.split("## 证据账本\n\n").nth(1).unwrap();
+                        let dates: Vec<_> = evidence.lines().filter_map(|line| {
+                            line.strip_prefix("- ").and_then(|line| line.split_once(" · ").map(|(_, at)| at))
+                        }).collect();
+                        assert_eq!(dates, expected_times.iter().map(String::as_str).collect::<Vec<_>>(),
+                            "Markdown必须导出同一全量bundle且保持排序和时间戳");
+                        assert_eq!(evidence.matches("仅敏感导出可见的备注").count(), if sensitive { 205 } else { 0 });
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn both_formats_export_empty_database_with_either_sensitive_flag() {
+        let f = fixture();
+        for format in [ExportFormat::Json, ExportFormat::Markdown] {
+            for sensitive in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let result = export(&f.ctx, ExportPath {
+                    format, dest: Some(dir.path().to_string_lossy().to_string()),
+                }, sensitive).await.unwrap();
+                let content = std::fs::read_to_string(result.path).unwrap();
+                match format {
+                    ExportFormat::Json => {
+                        let json: serde_json::Value = serde_json::from_str(&content).unwrap();
+                        assert!(json["evidence"].as_array().unwrap().is_empty());
+                        assert!(json["tasks"].as_array().unwrap().is_empty());
+                        assert_eq!(json["includesSensitive"], sensitive);
+                    }
+                    ExportFormat::Markdown => {
+                        assert!(content.contains("## 证据账本"));
+                        assert!(content.contains("休息也是可以"));
+                        assert_eq!(content.contains("请妥善保存"), sensitive);
+                    }
+                }
+            }
+        }
     }
 }

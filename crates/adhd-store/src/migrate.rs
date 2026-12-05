@@ -20,10 +20,24 @@ pub struct Migration {
 }
 
 /// 全部迁移，按版本升序。
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: include_str!("../migrations/0001_init.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: include_str!("../migrations/0001_init.sql"),
+    },
+    Migration {
+        version: 2,
+        sql: include_str!("../migrations/0002_session_paused_at.sql"),
+    },
+    Migration {
+        version: 3,
+        sql: include_str!("../migrations/0003_session_checkpoint.sql"),
+    },
+    Migration {
+        version: 4,
+        sql: include_str!("../migrations/0004_checkpoint_segment.sql"),
+    },
+];
 
 /// 最新版本号。
 pub fn latest_version() -> u32 {
@@ -144,8 +158,8 @@ mod tests {
         assert_eq!(current_version(&conn).unwrap(), 0);
 
         let first = apply(&conn).unwrap();
-        assert_eq!(first.applied, vec![1]);
-        assert_eq!(first.version_after, 1);
+        assert_eq!(first.applied, MIGRATIONS.iter().map(|migration| migration.version).collect::<Vec<_>>());
+        assert_eq!(first.version_after, latest_version());
 
         let tables: i64 = conn.query_row(TABLE_COUNT_SQL, [], |r| r.get(0)).unwrap();
         // 13 张业务表 + schema_migrations。
@@ -153,13 +167,13 @@ mod tests {
 
         let second = apply(&conn).unwrap();
         assert!(second.applied.is_empty(), "重复执行不得再次应用");
-        assert_eq!(second.skipped, 1);
-        assert_eq!(second.version_after, 1);
+        assert_eq!(second.skipped, MIGRATIONS.len());
+        assert_eq!(second.version_after, latest_version());
 
         let rows: i64 = conn
             .query_row("SELECT count(1) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 1, "schema_migrations 只应有一条记录");
+        assert_eq!(rows as usize, MIGRATIONS.len(), "每项迁移只应有一条记录");
     }
 
     #[test]
@@ -197,13 +211,13 @@ mod tests {
         let conn = mem();
         apply(&conn).unwrap();
 
-        // 版本 2 的第一条语句合法、第二条非法：整体必须回滚。
-        static BAD: Migration = Migration {
-            version: 2,
+        // 下一版本的第一条语句合法、第二条非法：整体必须回滚。
+        let bad = Migration {
+            version: latest_version() + 1,
             sql: "CREATE TABLE probe_ok (id INTEGER PRIMARY KEY);\n\
                   CREATE TABLE probe_bad (id INTEGER PRIMARY KEY, oops INTEGER CHECK(oops IN (1,2);",
         };
-        let err = apply_all(&conn, std::slice::from_ref(&BAD)).expect_err("非法 DDL 必须失败");
+        let err = apply_all(&conn, std::slice::from_ref(&bad)).expect_err("非法 DDL 必须失败");
         assert_eq!(err.code(), adhd_domain::error::ErrorCode::E004);
 
         let probe: i64 = conn
@@ -214,7 +228,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(probe, 0, "失败迁移的前半段必须被回滚");
-        assert_eq!(current_version(&conn).unwrap(), 1, "不得记录失败的版本");
+        assert_eq!(current_version(&conn).unwrap(), latest_version(), "不得记录失败的版本");
+        let failed_versions: i64 = conn.query_row(
+            "SELECT count(1) FROM schema_migrations WHERE version = ?1",
+            [bad.version], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(failed_versions, 0, "失败迁移不能被标记为已应用");
     }
 
     #[test]
@@ -223,8 +242,8 @@ mod tests {
         apply(&conn).unwrap();
         let applied_at: String = conn
             .query_row(
-                "SELECT applied_at FROM schema_migrations WHERE version = 1",
-                [],
+                "SELECT applied_at FROM schema_migrations WHERE version = ?1",
+                [latest_version()],
                 |r| r.get(0),
             )
             .unwrap();
@@ -238,7 +257,7 @@ mod tests {
         conn.execute_batch("CREATE TABLE legacy_note (id TEXT PRIMARY KEY);")
             .unwrap();
         let report = apply(&conn).unwrap();
-        assert_eq!(report.applied, vec![1]);
+        assert_eq!(report.applied, MIGRATIONS.iter().map(|migration| migration.version).collect::<Vec<_>>());
         // 旧表不受影响。
         let exists: i64 = conn
             .query_row(
@@ -248,5 +267,118 @@ mod tests {
             )
             .unwrap();
         assert_eq!(exists, 1);
+    }
+
+    #[test]
+    fn upgrades_legacy_paused_session_and_remains_idempotent_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy-paused.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        apply_all(&conn, &MIGRATIONS[..1]).unwrap();
+        let task = adhd_domain::ids::TaskId::new().to_string();
+        let session = adhd_domain::ids::SessionId::new().to_string();
+        conn.execute(
+            "INSERT INTO tasks (id, title, status, created_at, updated_at)
+             VALUES (?1, '读论文', 'active', '2026-12-04T08:00:00Z', '2026-12-04T08:00:00Z')",
+            [&task],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, task_id, planned_sec, started_at, actual_sec, state, created_at, updated_at)
+             VALUES (?1, ?2, 600, '2026-12-04T08:20:00Z', 900, 'paused', '2026-12-04T08:00:00Z', '2026-12-04T08:25:00Z')",
+            rusqlite::params![session, task],
+        ).unwrap();
+        let report = apply(&conn).unwrap();
+        assert_eq!(report.applied, MIGRATIONS[1..].iter().map(|migration| migration.version).collect::<Vec<_>>());
+        let legacy: (String, i64, Option<String>) = conn.query_row(
+            "SELECT state, actual_sec, paused_at FROM sessions WHERE id = ?1",
+            [&session], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(legacy, ("paused".into(), 900, None), "迁移不能猜测历史暂停锚或改账本秒数");
+        drop(conn);
+
+        let reopened = Connection::open(&path).unwrap();
+        let repeated = apply(&reopened).unwrap();
+        assert!(repeated.applied.is_empty());
+        assert_eq!(repeated.skipped, MIGRATIONS.len());
+        assert_eq!(repeated.version_after, latest_version());
+        let anchors: i64 = reopened.query_row(
+            "SELECT count(1) FROM pragma_table_info('sessions') WHERE name = 'paused_at'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(anchors, 1, "重复迁移不得重复添加列");
+    }
+
+    #[test]
+    fn checkpoint_migration_preserves_legacy_running_data_and_is_idempotent_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy-checkpoint.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        apply_all(&conn, &MIGRATIONS[..2]).unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, title, status, created_at, updated_at)
+             VALUES ('task', '读论文', 'active', '2026-12-04T08:00:00Z', '2026-12-04T08:00:00Z')", [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, task_id, planned_sec, started_at, actual_sec, state, created_at, updated_at)
+             VALUES ('session', 'task', 600, '2026-12-04T08:20:00Z', 300, 'running',
+                     '2026-12-04T08:00:00Z', '2026-12-04T08:25:00Z')", [],
+        ).unwrap();
+        assert_eq!(apply(&conn).unwrap().applied, MIGRATIONS[2..].iter().map(|migration| migration.version).collect::<Vec<_>>());
+        let row: (String, i64, Option<i64>, Option<String>) = conn.query_row(
+            "SELECT state, actual_sec, checkpoint_sec, checkpoint_at FROM sessions WHERE id = 'session'", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap();
+        assert_eq!(row, ("running".into(), 300, None, None), "迁移不得猜测旧运行检查点");
+        drop(conn);
+        let reopened = Connection::open(&path).unwrap();
+        let report = apply(&reopened).unwrap();
+        assert!(report.applied.is_empty());
+        let columns: i64 = reopened.query_row(
+            "SELECT count(1) FROM pragma_table_info('sessions') WHERE name IN ('checkpoint_sec', 'checkpoint_at')",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(columns, 2);
+    }
+
+    #[test]
+    fn checkpoint_migration_failure_rolls_back_first_column_and_version() {
+        let conn = mem();
+        apply_all(&conn, &MIGRATIONS[..2]).unwrap();
+        // 第二列故意冲突，验证 0003 的第一条 ALTER 也会回滚。
+        conn.execute_batch("ALTER TABLE sessions ADD COLUMN checkpoint_at TEXT;").unwrap();
+        assert!(apply(&conn).is_err());
+        let columns: i64 = conn.query_row(
+            "SELECT count(1) FROM pragma_table_info('sessions') WHERE name = 'checkpoint_sec'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(columns, 0);
+        assert_eq!(current_version(&conn).unwrap(), 2);
+    }
+
+    #[test]
+    fn checkpoint_owner_migration_preserves_legacy_pairs_and_failure_does_not_record_version() {
+        let conn = mem();
+        apply_all(&conn, &MIGRATIONS[..3]).unwrap();
+        conn.execute_batch("INSERT INTO tasks (id, title, status, created_at, updated_at)
+            VALUES ('task', '旧配对', 'active', '2026-12-04T08:00:00Z', '2026-12-04T08:00:00Z');
+            INSERT INTO sessions (id, task_id, planned_sec, started_at, actual_sec, state, created_at, updated_at,
+                checkpoint_sec, checkpoint_at)
+            VALUES ('session', 'task', 600, '2026-12-04T08:00:00Z', 300, 'running',
+                '2026-12-04T08:00:00Z', '2026-12-04T08:00:00Z', 310, '2026-12-04T08:00:10Z');").unwrap();
+        assert_eq!(apply(&conn).unwrap().applied, vec![4]);
+        let pair: (u32, String, Option<String>) = conn.query_row(
+            "SELECT checkpoint_sec, checkpoint_at, checkpoint_started_at FROM sessions", [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(pair, (310, "2026-12-04T08:00:10Z".into(), None), "不猜测或回填旧 owner");
+        assert!(apply(&conn).unwrap().applied.is_empty());
+
+        let broken = mem();
+        apply_all(&broken, &MIGRATIONS[..3]).unwrap();
+        broken.execute_batch("ALTER TABLE sessions ADD COLUMN checkpoint_started_at TEXT;").unwrap();
+        assert_eq!(apply(&broken).unwrap_err().code(), adhd_domain::error::ErrorCode::E004);
+        assert_eq!(current_version(&broken).unwrap(), 3);
+        let recorded: i64 = broken.query_row("SELECT count(1) FROM schema_migrations WHERE version = 4", [], |row| row.get(0)).unwrap();
+        assert_eq!(recorded, 0);
     }
 }

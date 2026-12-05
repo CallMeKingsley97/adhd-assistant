@@ -95,29 +95,28 @@ impl Default for Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
     struct FixedClock {
-        epoch_ms: AtomicU64,
-        /// 构造时的基准，`elapsed` 返回相对它的差值（模拟单调时钟）。
-        base_ms: u64,
+        epoch_ms: AtomicI64,
+        elapsed_ms: AtomicU64,
     }
 
     impl ClockSource for FixedClock {
         fn wall_now(&self) -> Timestamp {
-            chrono::DateTime::from_timestamp_millis(self.epoch_ms.load(Ordering::SeqCst) as i64)
+            chrono::DateTime::from_timestamp_millis(self.epoch_ms.load(Ordering::SeqCst))
                 .expect("valid timestamp")
         }
         fn monotonic_elapsed_ms(&self) -> u64 {
-            self.epoch_ms.load(Ordering::SeqCst).saturating_sub(self.base_ms)
+            self.elapsed_ms.load(Ordering::SeqCst)
         }
     }
 
     #[test]
     fn injected_clock_is_deterministic() {
         let src = Arc::new(FixedClock {
-            epoch_ms: AtomicU64::new(1_800_000_000_000),
-            base_ms: 1_800_000_000_000,
+            epoch_ms: AtomicI64::new(1_800_000_000_000),
+            elapsed_ms: AtomicU64::new(0),
         });
         let clock = Clock::with_source(src.clone());
         let first = clock.now();
@@ -125,8 +124,12 @@ mod tests {
         assert_eq!(clock.elapsed_ms(), 0, "单调时钟从 0 起算");
 
         src.epoch_ms.store(1_800_000_060_000, Ordering::SeqCst);
+        assert_eq!(clock.elapsed_ms(), 0, "墙钟变化不能推进单调时钟");
+        src.elapsed_ms.store(60_000, Ordering::SeqCst);
         assert_eq!(clock.elapsed_ms(), 60_000);
         assert_ne!(clock.now(), first);
+        src.epoch_ms.store(1_799_996_400_000, Ordering::SeqCst);
+        assert_eq!(clock.elapsed_ms(), 60_000, "墙钟回拨不能倒退单调累计");
     }
 
     #[test]

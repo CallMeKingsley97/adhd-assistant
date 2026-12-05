@@ -18,7 +18,7 @@ pub struct TauriState {
 }
 
 impl TauriState {
-    /// 完整启动：建库 → 迁移 → 载设置 → 装配上下文。
+    /// 完整启动：建库 → 迁移 → 同步冻结遗留会话 → 载设置 → 装配上下文。
     pub fn bootstrap(app: &AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let data_dir = app
             .path()
@@ -33,6 +33,10 @@ impl TauriState {
 
         let writer = open_connection(&db_url, false)?;
         migrate::apply(&writer)?;
+        let clock = adhd_shell::Clock::real();
+        // bootstrap 返回前提交冻结；后续 setup 可并发启动调度器与提示流程。
+        // 冻结失败直接中止 bootstrap，不能让旧起点被首个心跳补计成离线专注。
+        adhd_shell::crash::freeze_sessions_on_startup(&writer, clock.now())?;
 
         // 主密钥：Keychain 失败时降级到进程内临时密钥（不阻塞启动）
         let crypto = Crypto::from_keychain();
@@ -47,7 +51,6 @@ impl TauriState {
         let db = DbClient::start(writer, &db_url)?;
 
         let platform: Arc<dyn Platform> = Arc::new(TauriPlatform::new(app.clone()));
-        let clock = adhd_shell::Clock::real();
         let mut ctx = AppContext::new(
             db.clone(),
             settings,
@@ -75,7 +78,7 @@ impl TauriState {
     }
 }
 
-/// 启动后的异步收尾：恢复草稿提示、注册热键、启动调度循环。
+/// 启动后的异步收尾：恢复草稿提示、注册热键；会话已由 bootstrap 同步冻结。
 pub async fn after_setup(ctx: &AppContext) {
     // 启动恢复（只提示，不自动恢复计时）
     match adhd_shell::crash::recover_on_startup(&ctx.db, &ctx.crypto) {

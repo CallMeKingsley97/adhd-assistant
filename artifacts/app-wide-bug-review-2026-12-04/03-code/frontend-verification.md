@@ -1,0 +1,37 @@
+---
+task_id: APP-WIDE-BUG-REVIEW-2026-12-04
+stage: CODE-REVIEW
+author: 独立前端证据复核员
+date: 2026-12-04
+run_mode: manual
+---
+
+# 前端候选缺陷独立复核
+
+基线与当前 HEAD 均为 `6e033bddd253d1d33701a6e4d2003507d6f21491`。已重新读取 FE-001～FE-010 的相关生产源码和调用方；下表的 accepted 均指**源码确认、未实测**，不表示已经重现窗口行为、执行 React 或调用真实 AI。接受 10 项，排除 0 项，降为待验证 0 项；均建议 P1。多个条目的影响措辞应按下述边界收窄，不能照抄原报告中的泛化描述。
+
+已读取需求、设计、执行计划、工作流状态及 `.codex/agents/code-reviewer.md`、global/code-review 规则和门禁。这里的工作完成状态为 passed；应用质量按通用门禁仍存在 P1，不应解释为“应用无缺陷”。本任务没有实现变更，change-report、API 变更文档与实现验收门禁不适用；复核写入边界由主线程单独指定为本文，状态文件由主线程维护。
+
+## 逐条裁定
+
+下列位置均为仓库相对路径及基线行号。
+
+| 候选 | 裁定 / 建议等级 / 证据状态 | 独立复核理由、准确位置与影响边界 |
+| --- | --- | --- |
+| FE-001 | **accepted / P1 / 源码确认，未实测** | `src/features/capture/capture-bar.tsx:158` 的开始交接和 `:174` 的调整交接均不复位 stage/result；有复位的仅是 keep（`:182`）、dismiss（`:195`）、Esc（`:219`）等独立动作。`src/lib/windows.ts:94` 展示主窗后以 `:95` 隐藏捕获窗，未销毁或导航它；`src-tauri/src/platform.rs:54` 复用已有窗口，`:175` 的快捷键直接 show。`src/capture.tsx:10` 的 React 根只创建一次，CaptureBar 的三个 effect（`:79`、`:93`、`:100`）没有再次显示时的复位。**限定**：已消费结果在下一次唤出仍显示，连续捕获要额外 Esc；浏览器交接会导航，不套用本结论。经 window_show 打开时原生高度在 platform `:95` 另被恢复到输入条尺寸，可能发生裁切，但裁切程度未做 UI 实测。建议统一交接完成后的状态及高度复位。 |
+| FE-002 | **accepted / P1 / 源码确认，未实测** | `src/features/plan/plan-view.tsx:67` 仅取 ready/scheduled 前七项；`:131` 虽把旧计划全部装入 picked，`:80` 又把 selected 限制为当前 candidates，`:212` 从该 selected 生成保存项，`:199` 提交。`src/store/plan.store.ts:44` 没有合并；`crates/adhd-shell/src/routes/plan.rs:38` 明示全量替换，`crates/adhd-store/src/repo/plans.rs:231` 删除旧条目后重插。repo `:195` 的补偿只是把被移除的 scheduled 任务退回 ready，**不是保留计划项**。至少存在一个可见选中项且保存成功时，候选窗口外的旧 scheduled 项会在未展示/未明确取消的情况下被移出计划。active/done 是否应出现在编辑候选可有产品取舍，但无需该前提，旧 scheduled 场景已足以确认。**边界**：丢失的是计划安排，不是任务记录；全部旧项不可见且不另选新项时按钮禁用（PlanView `:428`），此时不发生保存删除。建议完整呈现已有项并保持展示、选择、替换集合一致。 |
+| FE-003 | **accepted / P1 / 源码确认，未实测** | `src/store/tasks.store.ts:24` 以无状态/游标的 limit=100 查询并在 `:25` 替换镜像。`crates/adhd-store/src/repo/tasks.rs:146` 仅显式 status 才过滤，`:163` 按创建时间/id 倒序，因此更晚的 done/archived 也占名额。`src/features/next-step/next-step-view.tsx:35`、`:39` 的可选与暂存入口都只过滤该镜像，计划候选亦如此。`src/lib/ipc.ts:742` 虽声明 taskGet，但正常 UI 调用链没有按缺失 ID 补拉；`src/features/main/main-shell.tsx:106` 也只是刷新同一页。**确认场景**：未列入计划的旧 ready/captured 任务被至少 100 条更新任务挤出后，现有入口无法找到它；数据库未删除。**原报告需收窄**：已在计划里的旧任务仍有 plan.items，PlanView `:492` 可以把 ID 传给 startFirst（`:181`），后端 `crates/adhd-shell/src/routes/session.rs:79` 按 ID 解析步骤，因此不能写成所有被截断任务完全无法开始；其标题在 PlanView `:471` 降为占位、步骤选择失去镜像仍成立。建议按状态分页，并补齐引用任务。 |
+| FE-004 | **accepted / P1 / 源码确认，未实测** | `src/features/timer/timer-view.tsx:204` 从 running 状态打开卡点，`src/features/main/main-shell.tsx:123` 只设置弹层对象，未暂停/结束；`crates/adhd-shell/src/routes/blocker.rs:58` 的 apply 仅做同意检查、生成解药、记录与发任务事件，也不处理会话。取得解药后 `src/features/blocker/blocker-flow.tsx:96` 或 `:114` 无条件 start；`src/store/session.store.ts:54` 直接调用 sessionStart，`crates/adhd-store/src/repo/sessions.rs:194` 拒绝已有活动会话。已核对同任务 Active→Active 是允许的幂等迁移（domain `task.rs:48`），不是绕开单会话限制的恢复路径。**条件**：相关健康同意已满足、当前会话仍活动；此时开始解药失败，而非所有卡点入口都失败。**收窄**：“先休息”仅 toast（BlockerFlow `:106`）是否必须暂停有产品语义空间，不单独作为已确认缺陷；本条以明确的第二次 start 冲突为根因。建议定义续用/调整/结束当前会话的动作契约。 |
+| FE-005 | **accepted / P1 / 源码确认，未实测** | `crates/adhd-shell/src/routes/session.rs:218` 计算已用时间，`crates/adhd-store/src/repo/sessions.rs:253`、`:262` 在 resume 时保留 actual_sec 并把 started_at 改成恢复时刻；`src/store/session.store.ts:83` 接收完整恢复结果。`src/features/timer/timer-view.tsx:70` 仍调用 `src/lib/time.ts:27` 的 startedAt+全部 plannedSec，倒计时却在 session.store `:26` 扣除 actualSec。**确定影响**：曾累计运行 4 分钟的 10 分钟会话在 10:10 恢复，按代码 ETA 为 10:20，剩余应为约 6 分钟，即约 10:16；这是示例推导，不是实测记录。悬浮条 `src/features/bar/bar-view.tsx:77` 直接 resume 后，主窗 `session.store.ts:138` 的 tick 合并不更新 startedAt，亦无 ETA 补偿。建议基于权威剩余时长或一致 deadline 计算。 |
+| FE-006 | **accepted / P1 / 源码确认，未实测** | `src/features/settings/privacy-view.tsx:58` 删除成功后在 `:65` 告知全部删除；后端 `crates/adhd-shell/src/routes/privacy.rs:91` 发 delete_all 设置事件，`src-tauri/src/bridge.rs:16` 广播。主窗 `src/app/providers.tsx:164` 仅刷新 tasks/session/plan，不更新组件快照。`src/features/ledger/ledger-view.tsx:23` 的 events 和 `:24` 的 review 仅由依赖 reloadKey 的 effect（`:29`、`:52`）取数；`src/components/evidence-card.tsx:41` 即使 taskTitle 消失仍优先展示旧 event.note。`src/features/ledger/day-review.tsx:16` 的 utterance 和 review 内容仍保留。时间页 overview（`src/features/time/time-view.tsx:69`、`:109`）亦不监听删除，`:225` 仅按结束/换会话/延长重拉；空闲→空闲不会重拉。`src/features/main/main-shell.tsx:332` 的已选 tab 不随 store 刷新切换或重新挂载。**限定**：保持记录页挂载，在独立设置窗删除；时间页用无活动会话场景。切换页签重新挂载可恢复；不声称 DB 未删、发生网络泄漏或越权读取，P1 不升级 P0。建议统一清除世代及取消旧请求。 |
+| FE-007 | **accepted / P1 / 源码确认，未实测** | `src/app/providers.tsx:90`、`:98` 仅 bootstrap 加载当日本地日期，effect 依赖固定 windowKind（`:108`）。其余 plan 载入只有 delete_all（`:167`）；planChanged（`:125`）仅接收恰为当前日期的实际变更，不会在午夜凭空创建新计划。`src/store/plan.store.ts:26` 无日期失效；`src/features/plan/plan-view.tsx:75` 仅按 plan 是否存在判断阶段，未核对 plan.date。跨日后重新进入计划页，`:57` 的 today 是新日，但显示旧 plan；保存（`:199`）对新日操作，`crates/adhd-store/src/repo/plans.rs:186` 若找不到新日能量行则拒绝。**条件**：同一主窗长驻跨本地午夜，旧日有计划，新日没有计划且未执行删除/重启等重载；无需修改系统时间。保存失败不是“误写到昨天”，不应如此描述。记录/时间页日期失效不在本项另计。建议显式维护日期并在跨日/恢复时核对。 |
+| FE-008 | **accepted / P1（仅开发/预览环境）/ 源码确认，未实测** | `src/lib/transport.ts:59` 在非 Tauri 自动装 mock；`src/lib/mock-transport.ts:1319`、`:1330` 的 begin/regenerate 返回字符串，与 `src/lib/ipc.ts:168` 的 BreakdownStart 契约不符。`src/features/breakdown/breakdown-panel.tsx:106` 读 requestId 得 undefined，`:109` 经 draftsToSteps `:39` 对 undefined 调 map 并进入 catch；再生成的 `:184`、`:186` 同样如此。**已检查补偿**：mock `:1031`、`:1038` 的 40/90ms 事件仍可能被面板 `:136`、`:148` 接受并填步骤，done 不清 error，所以确认的是假错误和同步请求关联失效，不能说整个拆解永久不可用。未影响真实 Rust IPC，不应把开发限定藏在正文之后。建议 mock 返回完整同步对象并进行契约校验。 |
+| FE-009 | **accepted / P1 / 源码确认，未实测** | `src/app/providers.tsx:111` 的 dialogWindow 排除 capture/bar，`:157` 设置订阅在 `:170` 用此开关，`src/lib/events.ts:70` 对 disabled 直接不订阅。所有窗口初次只在 Providers `:93` 读取设置；`src/store/settings.store.ts:49` 没有轮询/共享进程持久镜像。设置页 `src/features/settings/settings-view.tsx:242`、`:255` 等提交后，后端 `crates/adhd-shell/src/routes/settings.rs:129` 确实发事件、bridge `:16` 广播，因此缺口在轻量窗前端监听。外观实际取自各窗 settings（Providers `:192`、`:196`、`:205`、`:209`），不是全局自动继承 CSS。capture/bar capability 均有 allow-settings-get，排除了无权读设置。**限定**：已创建窗口在设置变更后保持旧手动外观，销毁重建/重启可刷新；系统深色变化只影响 auto，不能补偿手动主题、字号、高对比。建议设置同步监听独立于对话框许可。 |
+| FE-010 | **accepted / P1 / 源码确认，未实测** | `src/store/tasks.store.ts:24` + `crates/adhd-store/src/repo/tasks.rs:163` 给前端全状态创建时间倒序，`src/features/plan/plan-view.tsx:69` 筛 ready/scheduled 再取七；服务端 `crates/adhd-shell/src/routes/plan_chat.rs:166` 先取 Ready，满七即跳过 Scheduled。`src/features/plan/plan-chat-panel.tsx:156` 提交前端候选与已选，但后端 `plan_chat.rs:72` 重建 candidates/allowed，只原样保留 selected（`:79`）。**最小充分场景**：较新 scheduled A + 至少七个更旧 ready，且都在前端 100 条窗口内；页面候选包含 A，服务器七项全为 ready。prompt `crates/adhd-intelligence/src/llm/prompt.rs:203` 只有服务器候选含标题，已选（`:207`）仅 ID/桶/分钟；更关键是 `crates/adhd-intelligence/src/llm/validate.rs:465` 禁止草稿引用 A，故无需真实模型也能确认无法通过草稿安排该已选项。**收窄**：用户手动在消息里写 A 标题时模型也可能看到标题；不能承诺模型必然安排另一组或每次对话报错，只能断言合法草稿排除 A。仅保留服务器合法性校验是合理防御，问题是排序/集合事实不一致。建议统一排序或返回权威候选快照；与 AI 分流同根因时只计一次。 |
+
+## 补偿、现有检查与限制
+
+- 已只读核对相关现有 Rust 测试：`crates/adhd-shell/src/routes/task.rs:132`、`:142` 只覆盖列表/单项附步骤；`crates/adhd-shell/src/routes/session.rs:445`、`:458` 验证暂停恢复及排除暂停时长，没有前端 ETA；`crates/adhd-shell/src/routes/plan_chat.rs:306` 仅种 ready，未覆盖混合状态排序；`crates/adhd-shell/src/routes/privacy.rs:152` 检查后端表清空，不能证明组件快照被清除。它们不构成上述缺陷的补偿，也不被当作本轮测试结果。本轮未运行任何测试或构建，未新增测试。
+- `git diff --stat <基线> -- src crates src-tauri package.json pnpm-lock.yaml` 没有生产变更输出。仅新增本文，不修改原 frontend-review、状态、源码、配置、测试或依赖；不访问真实数据、钥匙串或 AI。
+- 已按 modern-web-guidance 查询客户端状态、日期和设置主题相关指导；返回项不直接裁定这些业务调用链，未应用代码指引，也未更改技能/应用依赖。
+- 本文只复核十个既有候选，不证明覆盖全部前端或操作系统行为。原报告附录中的待验证线索未升级为 bug。最终报告宜采用 FE-003/004/006/008/010 的收窄边界，合并跨流重复项，另引用 TASK-04 的真实检查结果。

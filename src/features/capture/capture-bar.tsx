@@ -1,3 +1,4 @@
+import { useDataGuard } from "../../store/data.store";
 import { Archive, CornerDownLeft, ListTree, PenLine, Play, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -58,6 +59,7 @@ export interface CaptureBarProps {
  * 提交后 1/2/3 可直接开始、去拆解、先收着。
  */
 export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: CaptureBarProps) {
+  const isCurrent = useDataGuard();
   const isPreview = previewStage !== undefined;
   const [stage, setStage] = useState<Stage>(previewStage ?? "input");
   const [text, setText] = useState("");
@@ -75,6 +77,8 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
   );
   const inputRef = useRef<HTMLInputElement>(null);
   const resultPrimaryRef = useRef<HTMLButtonElement>(null);
+  const busyRef = useRef(false);
+  const startedTaskRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (isPreview) return undefined;
@@ -82,13 +86,13 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
     ipc
       .captureDraftGet()
       .then((draft) => {
-        if (alive && draft?.text) setText(draft.text);
+        if (alive && isCurrent() && draft?.text) setText(draft.text);
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [isPreview]);
+  }, [isPreview, isCurrent]);
 
   useEffect(() => {
     if (stage !== "input") return;
@@ -107,8 +111,30 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
     useUiStore.getState().showToast("这是静态预览；启动应用后可执行。");
   }
 
+  function beginAction(): boolean {
+    if (!isCurrent() || busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    return true;
+  }
+
+  function finishAction(): void {
+    busyRef.current = false;
+    setBusy(false);
+  }
+
+  async function resetConsumedResult(): Promise<void> {
+    if (!isCurrent()) return;
+    setStage("input");
+    setResult(null);
+    setText("");
+    setError(null);
+    startedTaskRef.current = null;
+    await setCaptureHeight(CAPTURE_HEIGHT.input);
+  }
+
   async function submit(raw?: string): Promise<void> {
-    if (busy) return;
+    if (busyRef.current) return;
     const value = (raw ?? text).trim();
     if (value.length < 2) {
       setError(t("capture.tooShort"));
@@ -118,19 +144,22 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
       previewHint();
       return;
     }
-    setBusy(true);
+    if (!beginAction()) return;
     setError(null);
     try {
       const response = await ipc.captureSubmit({ text: value, source: "hotkey", locale: "zh-CN" });
+      if (!isCurrent()) return;
       setResult(response);
       setText("");
       setStage("result");
     } catch (caught) {
+      if (!isCurrent()) return;
       if (isCrisisIntercepted(caught)) {
         setStage("crisis");
       } else if (isConsentRequired(caught)) {
         const consentId = consentIdFromError(caught) ?? "sensitive_health";
         useUiStore.getState().openConsent(consentId, (granted) => {
+          if (!isCurrent()) return;
           if (granted) {
             void submit(value);
           } else {
@@ -141,101 +170,146 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
         setError(errorMessage(caught));
       }
     } finally {
-      setBusy(false);
+      if (isCurrent()) finishAction();
     }
   }
 
   async function startNow(): Promise<void> {
-    if (!result) return;
+    if (!result || busyRef.current) return;
     if (isPreview) {
       previewHint();
       return;
     }
     const minutes = Math.max(1, result.parsed.nextStep.estMin || 1);
-    setBusy(true);
+    if (!beginAction()) return;
     try {
-      await ipc.sessionStart(result.taskId, 0, minutes);
+      // 会话启动与窗口交接不是同一事务；交接失败时只重试显示主窗。
+      if (startedTaskRef.current !== result.taskId) {
+        await ipc.sessionStart(result.taskId, 0, minutes);
+        if (!isCurrent()) return;
+        startedTaskRef.current = result.taskId;
+      }
+      if (!isCurrent()) return;
       await moveToMain({ demoStart: String(minutes) });
+      if (!isCurrent()) return;
+      await resetConsumedResult();
     } catch (caught) {
+      if (!isCurrent()) return;
       useUiStore.getState().showToast(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (isCurrent()) finishAction();
     }
   }
 
   async function adjust(): Promise<void> {
-    if (!result) return;
+    if (!result || busyRef.current) return;
     if (isPreview) {
       previewHint();
       return;
     }
-    // 把 taskId 一起交给主窗：主窗据此打开**这一条**的拆解面板，
-    // 而不是自己猜「第一个 ready 的任务」。
-    await moveToMain({ demoBreakdown: "1", taskId: result.taskId });
+    if (!beginAction()) return;
+    try {
+      // 把 taskId 一起交给主窗，打开这一条任务的拆解面板。
+      await moveToMain({ demoBreakdown: "1", taskId: result.taskId });
+      if (!isCurrent()) return;
+      await resetConsumedResult();
+    } catch (caught) {
+      if (!isCurrent()) return;
+      useUiStore.getState().showToast(errorMessage(caught));
+    } finally {
+      if (isCurrent()) finishAction();
+    }
   }
 
   async function keep(): Promise<void> {
+    if (busyRef.current) return;
     if (isPreview) {
       previewHint();
       return;
     }
-    setStage("input");
-    setResult(null);
-    setText("");
-    if (isBrowserDemo()) closeCurrentWindow();
-    else await hideWindow("capture");
+    if (!beginAction()) return;
+    try {
+      await resetConsumedResult();
+      if (!isCurrent()) return;
+      if (isBrowserDemo()) closeCurrentWindow();
+      else await hideWindow("capture");
+    } catch (caught) {
+      if (!isCurrent()) return;
+      useUiStore.getState().showToast(errorMessage(caught));
+    } finally {
+      if (isCurrent()) finishAction();
+    }
   }
 
   async function dismissCapture(): Promise<void> {
+    if (busyRef.current) return;
     if (isPreview) {
       previewHint();
       return;
     }
 
-    if (stage === "result") {
-      setStage("input");
-      setResult(null);
-      setText("");
-      await setCaptureHeight(CAPTURE_HEIGHT.input);
+    if (!beginAction()) return;
+    try {
+      if (stage === "result") {
+        await resetConsumedResult();
+      } else {
+        const value = text.trim();
+        if (value) {
+          try {
+            await ipc.captureDraftSave({ text: value, updatedAt: new Date().toISOString() });
+          } catch {
+            // 保存失败不阻止关闭。
+          }
+        }
+      }
+
+      if (!isCurrent()) return;
       if (isBrowserDemo()) closeCurrentWindow();
       else await hideWindow("capture");
-      return;
+    } catch (caught) {
+      if (!isCurrent()) return;
+      useUiStore.getState().showToast(errorMessage(caught));
+    } finally {
+      if (isCurrent()) finishAction();
     }
-
-    const value = text.trim();
-    if (value) {
-      try {
-        await ipc.captureDraftSave({ text: value, updatedAt: new Date().toISOString() });
-      } catch {
-        // 保存失败不阻止关闭。
-      }
-    }
-
-    if (isBrowserDemo()) closeCurrentWindow();
-    else await hideWindow("capture");
   }
 
   async function handleEscape(): Promise<void> {
+    if (busyRef.current) return;
     if (stage === "result") {
-      setStage("input");
-      setResult(null);
-      // 后端把窗口加高到结果卡尺寸；回输入态必须收回去，
-      // 否则结果区消失后留下一大片空白。
-      void setCaptureHeight(CAPTURE_HEIGHT.input);
+      if (!beginAction()) return;
+      try {
+        await resetConsumedResult();
+      } catch (caught) {
+        if (!isCurrent()) return;
+        useUiStore.getState().showToast(errorMessage(caught));
+      } finally {
+        if (isCurrent()) finishAction();
+      }
       return;
     }
     if (stage === "crisis" || isPreview) return;
+    if (!beginAction()) return;
     const value = text.trim();
     try {
-      if (value) {
-        await ipc.captureDraftSave({ text: value, updatedAt: new Date().toISOString() });
-        useUiStore.getState().showToast(t("capture.draftSaved"));
+      try {
+        if (value) {
+          await ipc.captureDraftSave({ text: value, updatedAt: new Date().toISOString() });
+          if (!isCurrent()) return;
+          useUiStore.getState().showToast(t("capture.draftSaved"));
+        }
+      } catch {
+        // 草稿保存失败不阻塞关闭。
       }
-    } catch {
-      // 草稿保存失败不阻塞关闭。
+      if (!isCurrent()) return;
+      if (isBrowserDemo()) closeCurrentWindow();
+      else await hideWindow("capture");
+    } catch (caught) {
+      if (!isCurrent()) return;
+      useUiStore.getState().showToast(errorMessage(caught));
+    } finally {
+      if (isCurrent()) finishAction();
     }
-    if (isBrowserDemo()) closeCurrentWindow();
-    else await hideWindow("capture");
   }
 
   function handleRootKeyDown(event: KeyboardEvent<HTMLDivElement>): void {

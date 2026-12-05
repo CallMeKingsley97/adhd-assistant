@@ -1,9 +1,55 @@
 @layer components {
   .workspace {
+    --workspace-rail-width: 12.25rem;
     display: grid;
-    grid-template-columns: 12.25rem minmax(0, 1fr);
+    grid-template-columns: var(--workspace-rail-width) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     height: 100%;
+  }
+
+  .workspace-titlebar { display: none; }
+
+  [data-window-chrome="macos"] .workspace {
+    /* 原生窗口按钮使用逻辑像素，标题栏不随应用字号放大。 */
+    grid-template-rows: 40px minmax(0, 1fr);
+  }
+
+  [data-window-chrome="macos"] .workspace-titlebar {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: var(--workspace-rail-width) minmax(0, 1fr);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .workspace-titlebar-controls {
+    border-inline-end: 1px solid var(--border);
+    background: var(--bg-rail);
+  }
+
+  .workspace-titlebar-content {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding-inline: clamp(1rem, 3.4vw, 2.75rem);
+    background: var(--bg-canvas);
+    color: var(--ink-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  /* Tauri 的拖动区域不自动继承到子元素，文字让鼠标命中容器。 */
+  .workspace-titlebar-content > span { pointer-events: none; }
+  .workspace-titlebar-label,
+  .workspace-titlebar-divider { color: var(--ink-tertiary); }
+  .workspace-titlebar-note {
+    margin-inline-start: auto;
+    color: var(--ink-tertiary);
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
   }
 
   .workspace-rail {
@@ -167,6 +213,18 @@
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, 1fr);
     }
+
+    [data-window-chrome="macos"] .workspace {
+      grid-template-rows: 40px auto minmax(0, 1fr);
+    }
+
+    [data-window-chrome="macos"] .workspace-titlebar {
+      grid-template-columns: 100px minmax(0, 1fr);
+    }
+
+    .workspace-titlebar-controls { border-inline-end: 0; }
+    .workspace-titlebar-content { padding-inline: 1rem; }
+    .workspace-titlebar-note { display: none; }
 
     .workspace-rail {
       flex-direction: row;

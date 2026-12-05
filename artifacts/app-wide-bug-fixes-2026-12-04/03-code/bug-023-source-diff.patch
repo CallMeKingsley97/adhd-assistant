@@ -1,0 +1,22 @@
+--- a/src/store/settings.store.ts
++++ b/src/store/settings.store.ts
+@@ -84,10 +84,17 @@
+ 
+   async patch(patch) {
+     const generation = dataGeneration();
++    const sequence = readSequence;
+     const settings = await ipc.settingsSet(patch);
+     assertDataGeneration(generation);
+-    readSequence += 1;
+-    set({ settings });
++    if (sequence === readSequence) {
++      readSequence += 1;
++      set({ settings });
++    } else {
++      // 事件读取可能先于写回包；并发写入的回包顺序也不代表提交顺序。
++      // 发生竞争后重读权威设置，既不覆盖新读取，也不漏掉最后提交的写入。
++      await get().load();
++    }
+     return settings;
+   },
+ 

@@ -5,6 +5,7 @@
 
 use adhd_domain::ids::{PlanId, TaskId};
 use adhd_domain::plan::{Bucket, DayPlan, EnergyLevel, PlanItem, PlanItemInput, PlanSuggestion};
+use adhd_domain::task::TaskStatus;
 use adhd_domain::{Date, Timestamp};
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -15,7 +16,7 @@ use crate::error::StoreError;
 /// 显式字段列表（严禁 `SELECT *`）。
 const PLAN_COLUMNS: &str =
     "id, plan_date, energy, capacity_min, replanned_cnt, created_at, updated_at";
-const ITEM_COLUMNS: &str = "task_id, bucket, planned_min, moved_from";
+const ITEM_COLUMNS: &str = "p.task_id, p.bucket, p.planned_min, p.moved_from, t.status";
 
 /// 单日最多计划条目（防止一次塞入过多任务）。
 pub const MAX_PLAN_ITEMS: usize = 30;
@@ -63,7 +64,8 @@ fn row_to_item_at(row: &rusqlite::Row<'_>, offset: usize) -> Result<PlanItem, St
             .get::<_, Option<String>>(offset + 3)?
             .map(|s| codec::parse_date(&s))
             .transpose()?,
-        done: false,
+        done: codec::task_status::from_str(&row.get::<_, String>(offset + 4)?)?
+            == TaskStatus::Done,
     })
 }
 
@@ -78,7 +80,8 @@ pub fn get(conn: &Connection, date: Date) -> Result<Option<DayPlan>, StoreError>
     };
 
     let item_sql = format!(
-        "SELECT {ITEM_COLUMNS} FROM plan_items WHERE plan_id = ?1 ORDER BY bucket, created_at ASC"
+        "SELECT {ITEM_COLUMNS} FROM plan_items p JOIN tasks t ON t.id = p.task_id \
+         WHERE p.plan_id = ?1 ORDER BY p.bucket, p.created_at ASC"
     );
     let mut stmt = conn.prepare(&item_sql)?;
     let rows = stmt.query_and_then(params![base.id.to_string()], row_to_item)?;
@@ -105,9 +108,27 @@ pub fn get(conn: &Connection, date: Date) -> Result<Option<DayPlan>, StoreError>
 ///
 /// 条目一次取完再按 `plan_id` 分组，避免逐计划查询的 N+1。
 pub fn list_all(conn: &Connection) -> Result<Vec<DayPlan>, StoreError> {
-    let plan_sql = format!("SELECT {PLAN_COLUMNS} FROM day_plans ORDER BY plan_date DESC");
+    list_with_task_filter(conn, None)
+}
+
+/// 载入引用某任务的完整计划，供任务完成后的事件刷新使用。
+/// 计划与条目各批量查询一次，避免逐计划加载。
+pub fn list_by_task(conn: &Connection, task_id: TaskId) -> Result<Vec<DayPlan>, StoreError> {
+    list_with_task_filter(conn, Some(task_id))
+}
+
+fn list_with_task_filter(
+    conn: &Connection,
+    task_id: Option<TaskId>,
+) -> Result<Vec<DayPlan>, StoreError> {
+    let task_id = task_id.map(|id| id.to_string());
+    let plan_sql = format!(
+        "SELECT {PLAN_COLUMNS} FROM day_plans \
+         WHERE ?1 IS NULL OR id IN (SELECT plan_id FROM plan_items WHERE task_id = ?1) \
+         ORDER BY plan_date DESC"
+    );
     let mut stmt = conn.prepare(&plan_sql)?;
-    let rows = stmt.query_and_then([], row_to_plan)?;
+    let rows = stmt.query_and_then(params![task_id], row_to_plan)?;
     let mut bases = Vec::new();
     for r in rows {
         bases.push(r?);
@@ -115,10 +136,12 @@ pub fn list_all(conn: &Connection) -> Result<Vec<DayPlan>, StoreError> {
     drop(stmt);
 
     let item_sql = format!(
-        "SELECT plan_id, {ITEM_COLUMNS} FROM plan_items ORDER BY plan_id, created_at ASC"
+        "SELECT p.plan_id, {ITEM_COLUMNS} FROM plan_items p JOIN tasks t ON t.id = p.task_id \
+         WHERE ?1 IS NULL OR p.plan_id IN (SELECT plan_id FROM plan_items WHERE task_id = ?1) \
+         ORDER BY p.plan_id, p.bucket, p.created_at ASC"
     );
     let mut stmt = conn.prepare(&item_sql)?;
-    let rows = stmt.query_and_then([], |row| -> Result<(String, PlanItem), StoreError> {
+    let rows = stmt.query_and_then(params![task_id], |row| -> Result<(String, PlanItem), StoreError> {
         Ok((row.get::<_, String>(0)?, row_to_item_at(row, 1)?))
     })?;
     let mut by_plan: std::collections::HashMap<String, Vec<PlanItem>> =
@@ -132,13 +155,14 @@ pub fn list_all(conn: &Connection) -> Result<Vec<DayPlan>, StoreError> {
         .into_iter()
         .map(|base| {
             let items = by_plan.remove(&base.id.to_string()).unwrap_or_default();
+            let done_count = items.iter().filter(|i| i.done).count() as u16;
             DayPlan {
                 id: base.id,
                 date: base.date,
                 energy: base.energy,
                 capacity_min: base.capacity_min,
                 items,
-                done_count: 0,
+                done_count,
                 created_at: base.created_at,
                 updated_at: base.updated_at,
             }
@@ -300,4 +324,81 @@ pub fn suggest(plan: &DayPlan, new_energy: EnergyLevel) -> PlanSuggestion {
 /// 把 `Bucket` 序列化成 DB 字面量（供外部测试使用）。
 pub fn bucket_literal(bucket: Bucket) -> &'static str {
     codec::bucket::to_str(bucket)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::fixture;
+
+    fn seed_task(db: &crate::actor::DbClient, status: TaskStatus) -> TaskId {
+        let id = TaskId::new();
+        db.write_tx(move |tx| {
+            tx.execute(
+                "INSERT INTO tasks (id, title, status, source, locale, created_at, updated_at)
+                 VALUES (?1, '写周报', ?2, 'manual', 'zh-CN', '2026-12-04T00:00:00Z', '2026-12-04T00:00:00Z')",
+                params![id.to_string(), status.as_str()],
+            )?;
+            Ok(())
+        }).unwrap();
+        id
+    }
+
+    fn seed_plan(db: &crate::actor::DbClient, day: u32, tasks: &[TaskId]) -> Date {
+        let date = Date::from_ymd_opt(2026, 12, day).unwrap();
+        let items: Vec<_> = tasks.iter().enumerate().map(|(index, task_id)| PlanItemInput {
+            task_id: *task_id,
+            bucket: if index == 0 { Bucket::Tiny } else { Bucket::Must },
+            planned_min: 10,
+        }).collect();
+        db.write_tx(move |tx| {
+            let now = adhd_domain::now();
+            set_energy_in_tx(tx, date, EnergyLevel::E2, now)?;
+            set_items_in_tx(tx, date, &items, now)
+        }).unwrap();
+        date
+    }
+
+    #[test]
+    fn get_and_export_derive_done_from_task_status() {
+        let f = fixture();
+        let db = f.db();
+        let statuses = TaskStatus::ALL;
+        let tasks: Vec<_> = statuses.iter().map(|status| seed_task(&db, *status)).collect();
+        let date = seed_plan(&db, 4, &tasks);
+        let plan = db.read(|conn| get(conn, date)).unwrap().unwrap();
+        assert_eq!(plan.done_count, 1);
+        for (task, status) in tasks.iter().zip(statuses) {
+            let item = plan.items.iter().find(|item| item.task_id == *task).unwrap();
+            assert_eq!(item.done, status == TaskStatus::Done, "只有 done 状态视为完成");
+        }
+        assert_eq!(db.read(list_all).unwrap(), vec![plan]);
+
+        let done = tasks[4];
+        db.write_tx(move |tx| {
+            tx.execute("UPDATE tasks SET status = 'ready' WHERE id = ?1", params![done.to_string()])?;
+            Ok(())
+        }).unwrap();
+        let plan = db.read(|conn| get(conn, date)).unwrap().unwrap();
+        assert_eq!(plan.done_count, 0, "读取必须跟随权威状态，不能使用缓存完成标记");
+        assert!(plan.items.iter().all(|item| !item.done));
+        assert_eq!(db.read(list_all).unwrap(), vec![plan]);
+    }
+
+    #[test]
+    fn list_by_task_returns_all_items_of_only_referencing_plans() {
+        let f = fixture();
+        let db = f.db();
+        let task = seed_task(&db, TaskStatus::Ready);
+        let other = seed_task(&db, TaskStatus::Done);
+        let first_date = seed_plan(&db, 4, &[task, other]);
+        let second_date = seed_plan(&db, 5, &[task]);
+        seed_plan(&db, 6, &[other]);
+        let plans = db.read(|conn| list_by_task(conn, task)).unwrap();
+        assert_eq!(plans.len(), 2, "不广播未引用该任务的计划");
+        assert_eq!(plans[0], db.read(|conn| get(conn, second_date)).unwrap().unwrap());
+        assert_eq!(plans[1], db.read(|conn| get(conn, first_date)).unwrap().unwrap());
+        assert_eq!(plans[1].items.len(), 2, "事件需要完整计划而不是单条任务");
+        assert_eq!(plans[1].done_count, 1);
+    }
 }

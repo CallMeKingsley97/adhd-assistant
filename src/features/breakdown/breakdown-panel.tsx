@@ -1,3 +1,4 @@
+import { dataGeneration, isCurrentGeneration, useDataGuard } from "../../store/data.store";
 import { ListTree, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -15,6 +16,10 @@ import {
   isConsentRequired,
 } from "../../lib/errors";
 import type {
+  BreakdownChunkPayload,
+  BreakdownDonePayload,
+  BreakdownFailedPayload,
+  BreakdownStart,
   DraftStep,
   Granularity,
   InferenceMode,
@@ -33,6 +38,14 @@ const GRANULARITY_OPTIONS = [
 
 /** `breakdown_apply` 接受 nil UUID 表示「这一步是新步骤，请分配 id」。 */
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
+type BreakdownEvent =
+  | { kind: "chunk"; payload: BreakdownChunkPayload }
+  | { kind: "done"; payload: BreakdownDonePayload }
+  | { kind: "failed"; payload: BreakdownFailedPayload };
+
+// chunk 本身是完整快照；保留最近事件即可，避免等待 invoke 时无限积累。
+const MAX_PENDING_EVENTS = 64;
 
 function draftsToSteps(taskId: string, drafts: DraftStep[]): Step[] {
   const stamp = Date.now();
@@ -58,6 +71,7 @@ export interface BreakdownPanelProps {
 
 /** 拆解面板：流式显示步骤、可编辑、最多重新生成 3 次。 */
 export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: BreakdownPanelProps) {
+  const isCurrent = useDataGuard();
   const defaultGranularity = task.granularity ?? "L1";
   const [granularity, setGranularity] = useState<Granularity>(defaultGranularity);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -67,6 +81,8 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
   const [error, setError] = useState<string | null>(null);
   const [regenUsed, setRegenUsed] = useState(0);
   const requestRef = useRef<string | null>(null);
+  const operationRef = useRef(0);
+  const pendingEventsRef = useRef<{ sequence: number; events: BreakdownEvent[] } | null>(null);
   /**
    * 用户是否亲手改过步骤。
    *
@@ -86,15 +102,33 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
     setSteps(draftsToSteps(taskId, drafts));
   }
 
-  async function cancelCurrent(): Promise<void> {
+  async function cancelCurrent(): Promise<number> {
+    const sequence = ++operationRef.current;
+    pendingEventsRef.current = null;
     const current = requestRef.current;
-    if (!current) return;
     requestRef.current = null;
-    await ipc.breakdownCancel(current).catch(() => undefined);
+    if (current) await ipc.breakdownCancel(current).catch(() => undefined);
+    return sequence;
+  }
+
+  function acceptStart(start: BreakdownStart, sequence: number): void {
+    if (operationRef.current !== sequence) return;
+    const events = pendingEventsRef.current?.events ?? [];
+    pendingEventsRef.current = null;
+    if (!isCurrent()) return;
+    requestRef.current = start.requestId;
+    setInference(start.mode);
+    replaceSteps(task.id, start.steps);
+    setLoading(false);
+    // native 后台事件可能先于 invoke 回包；此时才有权威 requestId 可核对。
+    for (const event of events) receiveEvent(event);
   }
 
   async function begin(nextGranularity: Granularity): Promise<void> {
-    await cancelCurrent();
+    if (!isCurrent()) return;
+    const sequence = await cancelCurrent();
+    if (!isCurrent() || operationRef.current !== sequence) return;
+    pendingEventsRef.current = { sequence, events: [] };
     setLoading(true);
     setError(null);
     setInference("rule");
@@ -103,17 +137,18 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
       const allow = Boolean(latest.settings?.cloudLlmEnabled) &&
         latest.consents.cloud_llm?.granted === true;
       const start = await ipc.breakdownBegin(task.id, nextGranularity, { allowCloud: allow });
-      requestRef.current = start.requestId;
       // 规则结果随返回值同步到达；不等事件，界面立刻可用。
-      setInference(start.mode);
-      replaceSteps(task.id, start.steps);
-      setLoading(false);
+      acceptStart(start, sequence);
     } catch (caught) {
+      if (operationRef.current !== sequence) return;
+      pendingEventsRef.current = null;
+      if (!isCurrent()) return;
       setLoading(false);
       if (isConsentRequired(caught)) {
         const consentId = consentIdFromError(caught) ?? "cloud_llm";
         setError("需要单独同意后才会使用云端；现在也可以用简化模式。");
         useUiStore.getState().openConsent(consentId, () => {
+          if (!isCurrent() || operationRef.current !== sequence) return;
           void begin(nextGranularity);
         });
       } else {
@@ -123,32 +158,53 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
   }
 
   useEffect(() => {
+    const generation = dataGeneration();
     void begin(defaultGranularity);
     return () => {
+      operationRef.current += 1;
+      pendingEventsRef.current = null;
       const current = requestRef.current;
-      if (current) void ipc.breakdownCancel(current).catch(() => undefined);
+      if (current && isCurrentGeneration(generation)) void ipc.breakdownCancel(current).catch(() => undefined);
       requestRef.current = null;
     };
     // 只在任务切换时重新开始；设置变化不打断编辑。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id]);
 
-  useAppEvent(EVENTS.breakdownChunk, (payload) => {
-    if (requestRef.current && payload.requestId !== requestRef.current) return;
-    if (!payload.partial.taskId || payload.partial.taskId !== task.id) return;
-    requestRef.current = payload.requestId;
+  function receiveEvent(event: BreakdownEvent): void {
+    if (!isCurrent()) {
+      pendingEventsRef.current = null;
+      return;
+    }
+    if (event.kind === "chunk" && event.payload.partial.taskId !== task.id) return;
+    if (event.kind === "done") {
+      const eventTaskId = event.payload.taskId ?? event.payload.parsed?.taskId;
+      if (eventTaskId !== undefined && eventTaskId !== task.id) return;
+      // 回包前的事件必须能够归属本任务；failed 协议没有 taskId，以 requestId 核对。
+      if (pendingEventsRef.current && eventTaskId !== task.id) return;
+    }
+    const pending = pendingEventsRef.current;
+    if (pending && pending.sequence === operationRef.current) {
+      pending.events.push(event);
+      if (pending.events.length > MAX_PENDING_EVENTS) pending.events.shift();
+      return;
+    }
+    if (!requestRef.current || event.payload.requestId !== requestRef.current) return;
+    if (event.kind === "chunk") applyChunk(event.payload);
+    else if (event.kind === "done") applyDone(event.payload);
+    else applyFailure(event.payload);
+  }
+
+  function applyChunk(payload: BreakdownChunkPayload): void {
     // 用户已经动手改过：保留他的版本，不被增量覆盖。
     if (editedRef.current) return;
     // chunk 携带校验后的全量步骤（不是只有 nextStep），整体替换是安全的。
     if (payload.partial.stepsSoFar.length > 0) {
       setSteps(draftsToSteps(task.id, payload.partial.stepsSoFar));
     }
-  });
+  }
 
-  useAppEvent(EVENTS.breakdownDone, (payload) => {
-    if (requestRef.current && payload.requestId !== requestRef.current) return;
-    if (payload.taskId && payload.taskId !== task.id) return;
-    requestRef.current = payload.requestId;
+  function applyDone(payload: BreakdownDonePayload): void {
     setInference(payload.inference ?? payload.mode ?? "rule");
     setLoading(false);
     // done 携带完整步骤：规则结果已在 `begin` 里渲染，AI 增强到这里才真正覆盖。
@@ -160,10 +216,9 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
         current.length > 0 ? current : draftsToSteps(task.id, [payload.parsed!.nextStep!]),
       );
     }
-  });
+  }
 
-  useAppEvent(EVENTS.breakdownFailed, (payload) => {
-    if (requestRef.current && payload.requestId !== requestRef.current) return;
+  function applyFailure(payload: BreakdownFailedPayload): void {
     requestRef.current = null;
     setLoading(false);
     setError(
@@ -171,27 +226,35 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
         ? "这次没能生成更细的步骤，可以先用简化模式，或再试一次。"
         : "生成没有完成，可以再试一次。",
     );
-  });
+  }
+
+  useAppEvent(EVENTS.breakdownChunk, (payload) => receiveEvent({ kind: "chunk", payload }));
+  useAppEvent(EVENTS.breakdownDone, (payload) => receiveEvent({ kind: "done", payload }));
+  useAppEvent(EVENTS.breakdownFailed, (payload) => receiveEvent({ kind: "failed", payload }));
 
   async function regenerate(): Promise<void> {
     if (loading || regenUsed >= 3) return;
-    await cancelCurrent();
+    if (!isCurrent()) return;
+    const sequence = await cancelCurrent();
+    if (!isCurrent() || operationRef.current !== sequence) return;
+    pendingEventsRef.current = { sequence, events: [] };
     setRegenUsed((count) => count + 1);
     setLoading(true);
     setError(null);
     try {
       const start = await ipc.breakdownRegenerate(task.id);
-      requestRef.current = start.requestId;
-      setInference(start.mode);
-      replaceSteps(task.id, start.steps);
-      setLoading(false);
+      acceptStart(start, sequence);
     } catch (caught) {
+      if (operationRef.current !== sequence) return;
+      pendingEventsRef.current = null;
+      if (!isCurrent()) return;
       setLoading(false);
       setError(errorMessage(caught));
     }
   }
 
   async function apply(): Promise<void> {
+    if (!isCurrent()) return;
     const cleaned = steps
       .map((step) => ({
         ...step,
@@ -213,11 +276,13 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
     setError(null);
     try {
       const updated = await ipc.breakdownApply(task.id, cleaned);
+      if (!isCurrent()) return;
       onApplied(updated);
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
     } finally {
-      setSaving(false);
+      if (isCurrent()) setSaving(false);
     }
   }
 

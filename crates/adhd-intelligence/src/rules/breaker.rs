@@ -332,12 +332,156 @@ fn vague_clarify(title: &str) -> Option<Clarify> {
     None
 }
 
-/// 从动词库未命中时使用的通用三步模板（保证任何输入都有非空步骤）。
-const GENERIC: &[(&str, &str, u16, StepKind)] = &[
-    ("找出「{}」要用到的一个文件或网页，打开它", "打开完成", 5, StepKind::Physical),
-    ("在「{}」里写下你要交的最终结果长什么样（一句话）", "写出一句话", 5, StepKind::Physical),
-    ("把「{}」最小的一步先做 2 分钟", "做满 2 分钟", 2, StepKind::Physical),
-];
+type PhaseTemplate = (&'static str, &'static str, u16, StepKind);
+
+// 每个阶段只出现一次；细粒度拆开选择、继续、核对和修正，收尾始终最后。
+// 材料、工具和结果由任务决定，不假设每件事都需要文件或对外发送。
+const PREPARE: PhaseTemplate = (
+    "把「{}」要用的材料或工具放到手边",
+    "要用的一样材料或工具已在手边",
+    2,
+    StepKind::Physical,
+);
+const SMALL_RESULT: PhaseTemplate = (
+    "写下「{}」这次要看到的一个小结果",
+    "写出一条能打勾的小目标",
+    2,
+    StepKind::Physical,
+);
+const SELECT_PART: PhaseTemplate = (
+    "选出「{}」最先动手的一小部分，把起点和停止位置写到目标旁",
+    "目标旁写有一个具体起点和停止位置",
+    2,
+    StepKind::Physical,
+);
+const GENERIC_ACTION: PhaseTemplate = (
+    "给「{}」写一条具体操作，例如拿起、打开或写一行",
+    "写出一条带操作和对象的动作",
+    2,
+    StepKind::Physical,
+);
+const GENERIC_RESULT: PhaseTemplate = (
+    "按刚写的操作完成「{}」第一项，在目标旁打勾",
+    "第一项有实际结果，目标旁有勾选",
+    5,
+    StepKind::Physical,
+);
+const CONTINUE: PhaseTemplate = (
+    "接着完成「{}」小目标中剩下的动作；已达标则标明进度",
+    "剩余动作已完成，或已达标的进度有标记",
+    5,
+    StepKind::Physical,
+);
+const CHECK: PhaseTemplate = (
+    "对照小目标检查「{}」的结果，标出一个缺口或打勾",
+    "检查处有一个缺口标记或通过勾选",
+    2,
+    StepKind::Physical,
+);
+const CORRECT: PhaseTemplate = (
+    "补上「{}」刚标出的缺口；没有缺口则标明已通过检查",
+    "标出的缺口已补上，或检查通过状态已标明",
+    5,
+    StepKind::Physical,
+);
+const CHECK_AND_CORRECT: PhaseTemplate = (
+    "对照小目标检查「{}」，补一处缺口或打勾确认结果",
+    "一处缺口已补上，或结果已打勾确认",
+    5,
+    StepKind::Physical,
+);
+const FINISH: PhaseTemplate = (
+    "把工具或材料归位，记下「{}」已完成的部分和下次起点",
+    "工具或材料已收好，完成进度和下次起点有记录",
+    2,
+    StepKind::Physical,
+);
+
+const COMMUNICATE_PREPARE: PhaseTemplate = (
+    "打开「{}」实际要用的沟通或提交入口，核对对象",
+    "正确的联系对象或办理入口已找到并打开",
+    2,
+    StepKind::Physical,
+);
+const COMMUNICATE_GOAL: PhaseTemplate = (
+    "写下「{}」本次只需传达或办理的一件事",
+    "写出一条明确的沟通或办理目标",
+    2,
+    StepKind::Physical,
+);
+const COMMUNICATE_FACTS: PhaseTemplate = (
+    "把「{}」要用的事实、附件或编号列到草稿旁",
+    "草稿旁列有本次需要的信息；无附件则注明",
+    2,
+    StepKind::Physical,
+);
+const COMMUNICATE_DRAFT: PhaseTemplate = (
+    "为「{}」写一段最短正文或开场句",
+    "草稿里有一段可读出的正文或开场句",
+    5,
+    StepKind::Physical,
+);
+const COMMUNICATE_CHECK: PhaseTemplate = (
+    "对照原信息，修正「{}」草稿中的对象、数字和遗漏",
+    "对象与数字已核对，遗漏已补齐或标明",
+    2,
+    StepKind::Physical,
+);
+const COMMUNICATE_DRAFT_AND_CHECK: PhaseTemplate = (
+    "为「{}」写最短正文或开场句，核对对象和关键信息",
+    "草稿已写好，对象和关键信息已核对",
+    5,
+    StepKind::Physical,
+);
+const COMMUNICATE_RESULT: PhaseTemplate = (
+    "查看「{}」本次沟通或提交的实际状态，记下结果",
+    "成功、未接通或具体失败提示有记录",
+    2,
+    StepKind::Physical,
+);
+const COMMUNICATE_PENDING: PhaseTemplate = (
+    "把「{}」仍未确认的一件事记到待办；都已确认则打勾",
+    "待办里有一个后续事项，或全部确认的勾选",
+    2,
+    StepKind::Physical,
+);
+const COMMUNICATE_FINISH: PhaseTemplate = (
+    "保存「{}」的草稿和结果记录，标明是否需要后续跟进",
+    "草稿与结果已保存，后续状态有标记",
+    2,
+    StepKind::Physical,
+);
+
+/// 部分沟通动词的首动作只写主题或填首栏，需要继续完成；已发出的消息不重发。
+fn communication_completion(verb: &str) -> Option<PhaseTemplate> {
+    match verb {
+        "发送" | "邮件" | "汇报" | "反馈" => Some((
+            "用核对过的草稿完成「{}」本次发送或汇报",
+            "已发送状态可见，或汇报内容和结果有记录",
+            5,
+            StepKind::Communicate,
+        )),
+        "提交" => Some((
+            "填完「{}」剩余必填项，核对后点击提交",
+            "提交成功页或具体错误提示可见",
+            5,
+            StepKind::Communicate,
+        )),
+        "预约" => Some((
+            "核对「{}」选中的时段和个人信息，完成预约确认",
+            "预约确认页或具体失败提示可见",
+            5,
+            StepKind::Communicate,
+        )),
+        "打电话" => Some((
+            "接通后说完「{}」核对过的要点，记下答复；未接通则标记",
+            "要点已说明且答复有记录，或已标明未接通",
+            5,
+            StepKind::Communicate,
+        )),
+        _ => None,
+    }
+}
 
 /// 规则拆解的完整产物：冻结契约 `ParsedTask` + 全部步骤。
 ///
@@ -352,64 +496,76 @@ pub struct RuleBreakdown {
 /// 构造全部步骤（内部统一实现，L1/L2/L3 共用）。
 fn build_steps(title: &str, granularity: Granularity) -> (Vec<DraftStep>, bool) {
     let object = extract_object(title);
+    let object = if object.is_empty() { "这件事" } else { &object };
     let hit = find_verb(title);
-    let limit = granularity.max_steps();
-    let mut steps: Vec<DraftStep> = Vec::new();
+    let mut templates = Vec::with_capacity(granularity.max_steps());
+    let verb_template = hit.map(|h| {
+        (h.entry.template, h.entry.done_when, h.entry.est_min, h.entry.kind)
+    });
 
-    if let Some(hit) = hit {
-        steps.push(DraftStep {
-            action: render(hit.entry.template, &object),
-            est_min: Step::normalize_est_min(hit.entry.est_min),
-            done_when: hit.entry.done_when.to_string(),
-            kind: Some(hit.entry.kind),
-            hint: None,
-        });
-        // 第二步：收尾/检查（按动词类型互换沟通/物理）
-        if granularity != Granularity::L1 {
-            let follow_kind = if hit.entry.kind == StepKind::Communicate {
-                StepKind::Physical
-            } else {
-                StepKind::Communicate
-            };
-            steps.push(DraftStep {
-                action: format!("把「{}」的第一步结果保存或发给相关的人", object),
-                est_min: 5,
-                done_when: "保存或发出".to_string(),
-                kind: Some(follow_kind),
-                hint: None,
-            });
+    if granularity == Granularity::L1 {
+        // 保持粗粒度的单个具体动作；未知标题先写出可执行操作。
+        templates.push(verb_template.unwrap_or(GENERIC_ACTION));
+    } else if hit.is_some_and(|h| h.entry.kind == StepKind::Communicate) {
+        let hit = hit.expect("沟通分支已命中动词");
+        templates.push(COMMUNICATE_PREPARE);
+        if granularity == Granularity::L3 {
+            templates.extend([
+                COMMUNICATE_GOAL,
+                COMMUNICATE_FACTS,
+                COMMUNICATE_DRAFT,
+                COMMUNICATE_CHECK,
+            ]);
+        } else {
+            templates.push(COMMUNICATE_DRAFT_AND_CHECK);
         }
-    }
-
-    // 补齐到 L2/L3 所需步数（L1 不补；动词未命中时也用通用模板兜底）
-    if granularity != Granularity::L1 {
-        let target_min = if granularity == Granularity::L2 { 4 } else { 8 };
-        let mut g = 0;
-        while steps.len() < target_min && g < GENERIC.len() {
-            let (tpl, done, min, kind) = GENERIC[g];
-            steps.push(DraftStep {
-                action: render(tpl, &object),
-                est_min: Step::normalize_est_min(min),
-                done_when: done.to_string(),
-                kind: Some(kind),
-                hint: None,
-            });
-            g += 1;
+        templates.push(verb_template.expect("沟通动词有首动作"));
+        if let Some(completion) = communication_completion(hit.entry.verb) {
+            templates.push(completion);
         }
+        templates.push(COMMUNICATE_RESULT);
+        if granularity == Granularity::L3 {
+            templates.push(COMMUNICATE_PENDING);
+        }
+        templates.push(COMMUNICATE_FINISH);
+    } else {
+        templates.extend([PREPARE, SMALL_RESULT]);
+        if granularity == Granularity::L3 {
+            templates.push(SELECT_PART);
+        }
+        if let Some(verb_template) = verb_template {
+            templates.push(verb_template);
+        } else {
+            templates.extend([GENERIC_ACTION, GENERIC_RESULT]);
+        }
+        if granularity == Granularity::L3 {
+            templates.extend([CONTINUE, CHECK, CORRECT]);
+        } else {
+            templates.push(CHECK_AND_CORRECT);
+        }
+        templates.push(FINISH);
     }
 
-    // 极短标题/空标题也必须有非空步骤：兜底加一条「写一句话」
-    if steps.is_empty() {
-        steps.push(DraftStep {
-            action: format!("写下「{}」的一句话描述", object),
-            est_min: 2,
-            done_when: "写出一句话".to_string(),
-            kind: Some(StepKind::Physical),
+    let steps = templates.into_iter().map(|(template, done, min, kind)| {
+        // DraftStep 的动作上限是 60 字；只缩短宾语，保留动作与末尾操作。
+        // 因此长标题不会让不同阶段被整体截断成相同动作。
+        let fixed_len = template.chars().count().saturating_sub(2);
+        let object_limit = 60usize.saturating_sub(fixed_len);
+        let short_object = if object.chars().count() > object_limit {
+            let mut short: String = object.chars().take(object_limit.saturating_sub(1)).collect();
+            short.push('…');
+            short
+        } else {
+            object.to_string()
+        };
+        DraftStep {
+            action: render(template, &short_object),
+            est_min: Step::normalize_est_min(min),
+            done_when: done.to_string(),
+            kind: Some(kind),
             hint: None,
-        });
-    }
-
-    steps.truncate(limit);
+        }
+    }).collect();
     (steps, hit.is_some())
 }
 
@@ -506,9 +662,6 @@ mod tests {
                 e.est_min
             );
         }
-        for g in GENERIC {
-            assert!(Step::EST_MIN_TIERS.contains(&g.2), "通用模板时长不在档位");
-        }
     }
 
     #[test]
@@ -552,14 +705,166 @@ mod tests {
 
     #[test]
     fn granularity_limits_step_count() {
-        let samples = ["写论文开题报告", "整理房间", "提交报销单"];
-        for s in samples {
-            let l1 = breakdown_rule(s, Granularity::L1, TaskId::new());
-            assert!(l1.steps.len() <= 3, "L1 超过 3 步");
-            let l2 = breakdown_rule(s, Granularity::L2, TaskId::new());
-            assert!(l2.steps.len() <= 6, "L2 超过 6 步");
-            let l3 = breakdown_rule(s, Granularity::L3, TaskId::new());
-            assert!(l3.steps.len() <= 12, "L3 超过 12 步");
+        let samples = [
+            "写论文开题报告", "项目周报", "发送周报", "发给导师一份草稿",
+            "打电话给客服", "提交报销单", "打扫房间", "喝水", "写", "咖啡", "zzz qqq", "",
+        ];
+        for title in samples {
+            for (granularity, min, max) in [
+                (Granularity::L1, 1, 3),
+                (Granularity::L2, 4, 6),
+                (Granularity::L3, 8, 12),
+            ] {
+                let r = breakdown_rule(title, granularity, TaskId::new());
+                assert!(
+                    (min..=max).contains(&r.steps.len()),
+                    "{title:?} 的 {granularity:?} 返回 {} 步，不在 {min}..={max}",
+                    r.steps.len()
+                );
+                assert_step_contract(&r);
+            }
+        }
+    }
+
+    fn assert_step_contract(r: &RuleBreakdown) {
+        let mut actions = std::collections::BTreeSet::new();
+        for step in &r.steps {
+            assert!((2..=60).contains(&step.action.chars().count()), "{}", step.action);
+            assert!((1..=80).contains(&step.done_when.chars().count()), "{}", step.done_when);
+            assert!(Step::EST_MIN_TIERS.contains(&step.est_min));
+            assert!(actions.insert(&step.action), "重复动作: {}", step.action);
+            assert!(step.kind.is_some());
+            assert!(!ABSTRACT_VERBS.contains(&step.action.as_str()));
+            assert!(!["完成", "想好了", "满意"].contains(&step.done_when.as_str()));
+        }
+        assert_eq!(r.parsed.next_step, r.steps[0]);
+        assert_eq!(r.parsed.inference, InferenceMode::Rule);
+        assert!(adhd_domain::breakdown::validate_parsed(&r.parsed).is_ok());
+    }
+
+    #[test]
+    fn every_verb_obeys_count_and_step_contract() {
+        for entry in VERBS {
+            let title = format!("{}项目材料", entry.verb);
+            for (granularity, min, max) in [
+                (Granularity::L1, 1, 3),
+                (Granularity::L2, 4, 6),
+                (Granularity::L3, 8, 12),
+            ] {
+                let r = breakdown_rule(&title, granularity, TaskId::new());
+                assert!((min..=max).contains(&r.steps.len()), "{title} {granularity:?}");
+                assert_step_contract(&r);
+            }
+        }
+    }
+
+    #[test]
+    fn preparation_precedes_specific_action_and_finish_is_last() {
+        for title in ["写项目周报", "打扫房间", "喝水", "发给导师一份草稿", "提交报销单"] {
+            let hit = find_verb(title).unwrap();
+            let first_action = render(hit.entry.template, &extract_object(title));
+            let l1 = breakdown_rule(title, Granularity::L1, TaskId::new());
+            assert_eq!(l1.steps[0].action, first_action, "粗粒度保留原具体动作");
+            for granularity in [Granularity::L2, Granularity::L3] {
+                let r = breakdown_rule(title, granularity, TaskId::new());
+                let pos = r.steps.iter().position(|s| s.action == first_action).unwrap();
+                assert!(pos >= 2, "具体动作前需要准备和最小目标/草稿");
+                assert!(pos < r.steps.len() - 2, "具体动作后需要检查和收尾");
+                let finish = if hit.entry.kind == StepKind::Communicate {
+                    COMMUNICATE_FINISH
+                } else {
+                    FINISH
+                };
+                assert_eq!(r.steps.last().unwrap().action, render(finish.0, &extract_object(title)));
+                assert!(r.steps[..r.steps.len() - 1].iter().all(|s| !s.action.contains("保存") && !s.action.contains("归位")));
+            }
+        }
+    }
+
+    #[test]
+    fn communication_drafts_and_checks_before_sending_or_calling() {
+        for title in ["发给导师草稿", "发送周报", "回复客户", "打电话给客服", "提交报销单", "预约门诊"] {
+            for granularity in [Granularity::L2, Granularity::L3] {
+                let r = breakdown_rule(title, granularity, TaskId::new());
+                let hit = find_verb(title).unwrap();
+                let action = render(hit.entry.template, &extract_object(title));
+                let specific = r.steps.iter().position(|s| s.action == action).unwrap();
+                let draft = r.steps.iter().position(|s| s.action.contains("正文或开场句")).unwrap();
+                let check = r.steps.iter().position(|s| s.action.contains("核对对象和关键信息") || s.action.contains("修正")).unwrap();
+                assert!(draft < specific && check < specific, "{title} 在发出前应有草稿及核对");
+                assert!(r.steps[..specific].iter().all(|s| s.kind == Some(StepKind::Physical)));
+                let result = r.steps.iter().position(|s| s.action.contains("实际状态")).unwrap();
+                assert!(specific < result && result < r.steps.len() - 1);
+            }
+        }
+        let sent = breakdown_rule("发给导师草稿", Granularity::L3, TaskId::new());
+        assert_eq!(sent.steps.iter().filter(|s| s.kind == Some(StepKind::Communicate)).count(), 1, "已发送的消息不应重发");
+        let call = breakdown_rule("打电话给客服", Granularity::L3, TaskId::new());
+        assert!(call.steps.iter().any(|s| s.action.contains("说完") && s.action.contains("未接通")));
+        assert!(!call.steps.iter().any(|s| s.action.contains("发送")), "打电话不补无关消息发送");
+    }
+
+    #[test]
+    fn generic_and_physical_tasks_do_not_require_unrelated_files_or_recipients() {
+        for title in ["项目周报", "咖啡", "zzz qqq", "打扫房间", "喝水"] {
+            for granularity in [Granularity::L2, Granularity::L3] {
+                let r = breakdown_rule(title, granularity, TaskId::new());
+                assert!(r.steps.iter().all(|s| s.kind == Some(StepKind::Physical)));
+                assert!(r.steps.iter().all(|s| !s.action.contains("发给") && !s.action.contains("文件或网页")));
+                let last = r.steps.last().unwrap();
+                assert!(last.action.contains("归位") && last.action.contains("下次起点"));
+            }
+        }
+        let r = breakdown_rule("项目周报", Granularity::L3, TaskId::new());
+        let plan = r.steps.iter().position(|s| s.action.contains("具体操作")).unwrap();
+        let result = r.steps.iter().position(|s| s.action.contains("按刚写的操作")).unwrap();
+        let check = r.steps.iter().position(|s| s.action.contains("标出一个缺口")).unwrap();
+        let correct = r.steps.iter().position(|s| s.action.contains("补上") && s.action.contains("刚标出")).unwrap();
+        assert!(plan < result && result < check && check < correct && correct < r.steps.len() - 1);
+    }
+
+    #[test]
+    fn long_unicode_titles_keep_distinct_actions_and_template_suffixes() {
+        for prefix in ["写", "发给", "打扫", "主题："] {
+            let title = format!("{prefix}{}", "复杂项目🧠资料".repeat(60));
+            for granularity in [Granularity::L1, Granularity::L2, Granularity::L3] {
+                let r = breakdown_rule(&title, granularity, TaskId::new());
+                assert_step_contract(&r);
+                assert!(r.steps.iter().any(|s| s.action.contains('…')));
+                if granularity != Granularity::L1 {
+                    assert!(r.steps.last().unwrap().action.ends_with("下次起点") || r.steps.last().unwrap().action.ends_with("后续跟进"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn steps_round_trip_and_satisfy_breakdown_schema() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../adhd-domain/src/schema/breakdown_v1.json"
+        )).unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        for title in ["写项目周报", "发给导师草稿", "提交报销单", "打扫房间", "项目周报", "咖啡", ""] {
+            for granularity in [Granularity::L1, Granularity::L2, Granularity::L3] {
+                let r = breakdown_rule(title, granularity, TaskId::new());
+                // IPC/应用步骤使用 camelCase，AI schema 使用 snake_case；两条边界都校验。
+                let ipc = serde_json::to_value(&r.steps).unwrap();
+                let restored: Vec<DraftStep> = serde_json::from_value(ipc).unwrap();
+                assert_eq!(restored, r.steps);
+                let schema_step = |s: &DraftStep| serde_json::json!({
+                    "action": s.action, "est_min": s.est_min,
+                    "done_when": s.done_when, "kind": s.kind,
+                });
+                let raw = serde_json::json!({
+                    "granularity": granularity.as_str(),
+                    "confidence": r.parsed.confidence,
+                    "next_step": schema_step(&r.steps[0]),
+                    "steps": r.steps.iter().map(schema_step).collect::<Vec<_>>(),
+                });
+                assert!(validator.is_valid(&raw), "schema 不接受 {title} {granularity:?}: {raw}");
+                let validated = crate::llm::validate_breakdown(&raw.to_string(), r.parsed.task_id, &[]).unwrap();
+                assert!(matches!(validated, crate::llm::ValidatedOutcome::Accepted(_)));
+            }
         }
     }
 

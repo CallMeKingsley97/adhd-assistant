@@ -5,11 +5,11 @@
 //! 形状与长度合法，不承担信任判断。
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::error::{AppError, ErrorCode};
 use crate::ids::TaskId;
 use crate::plan::{EnergyLevel, PlanItemInput};
-use crate::task::Step;
 
 /// 一次请求最多携带的消息条数（服务端截断后再校验首条为 user）。
 pub const MAX_CHAT_MESSAGES: usize = 12;
@@ -54,7 +54,9 @@ pub struct PlanChatContext {
     pub energy: EnergyLevel,
     /// 服务端会按 energy 重算，并忽略客户端值。
     pub capacity_min: u16,
+    /// 服务端重建：今日既有项、经 DB 校验的已选项、统一排序的新候选。
     pub candidates: Vec<PlanChatCandidate>,
+    /// 请求为本次选择；服务端上下文为今日既有项与本次选择的并集（至多 30 项）。
     pub selected: Vec<PlanItemInput>,
 }
 
@@ -89,14 +91,19 @@ impl PlanChatRequest {
                 )));
             }
         }
+        if self.context.selected.len() > MAX_DRAFT_ITEMS {
+            return Err(invalid("已选项最多 30 项"));
+        }
+        let mut selected_ids = HashSet::with_capacity(self.context.selected.len());
         for (index, item) in self.context.selected.iter().enumerate() {
-            let normalized = Step::normalize_est_min(item.planned_min);
-            if item.planned_min == 0
-                || item.planned_min > 480
-                || !Step::EST_MIN_TIERS.contains(&normalized)
-            {
+            if !selected_ids.insert(item.task_id) {
+                return Err(invalid("已选项任务不能重复")
+                    .with_detail(format!("selected[{index}].task_id 重复")));
+            }
+            // 既有计划可以保存非模型档位（例如 17 分钟），不能在请求边界改档。
+            if item.planned_min == 0 || item.planned_min > 480 {
                 return Err(invalid("已选项时长非法")
-                    .with_detail(format!("selected[{index}].planned_min 不在允许档位")));
+                    .with_detail(format!("selected[{index}].planned_min 必须为 1..=480")));
             }
         }
         Ok(())
@@ -250,14 +257,14 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_and_rejects_illegal_planned_min() {
+    fn accepts_original_minutes_and_rejects_illegal_planned_min() {
         let mut req = request(vec![user("安排")]);
         req.context.selected = vec![PlanItemInput {
             task_id: TaskId::new(),
             bucket: Bucket::Must,
-            planned_min: 3,
+            planned_min: 17,
         }];
-        assert!(req.validate().is_ok(), "3 归一化为 2，属于合法档位");
+        assert!(req.validate().is_ok(), "既有 17 分钟不应强制改档");
 
         for bad in [0u16, 481] {
             let mut req = request(vec![user("安排")]);
@@ -272,6 +279,28 @@ mod tests {
                 "planned_min={bad} 必须拒绝"
             );
         }
+    }
+
+    #[test]
+    fn rejects_duplicate_or_more_than_thirty_selected_items() {
+        let mut req = request(vec![user("安排")]);
+        req.context.selected = (0..MAX_DRAFT_ITEMS)
+            .map(|_| PlanItemInput {
+                task_id: TaskId::new(),
+                bucket: Bucket::Must,
+                planned_min: 17,
+            })
+            .collect();
+        assert!(req.validate().is_ok(), "30 项是合法边界");
+
+        req.context.selected.push(req.context.selected[0].clone());
+        assert_eq!(req.validate().unwrap_err().code, ErrorCode::E001);
+
+        req.context.selected.pop();
+        req.context.selected[1].task_id = req.context.selected[0].task_id;
+        let err = req.validate().unwrap_err();
+        assert_eq!(err.code, ErrorCode::E001);
+        assert!(err.detail.unwrap().contains("selected[1]"));
     }
 
     #[test]
@@ -309,7 +338,9 @@ mod tests {
         assert_eq!(out.first().map(|m| m.text.as_str()), Some("一"));
 
         // 只有一条 assistant：截断后为空（调用方需要兜底当前 user）。
-        assert!(request(vec![assistant("只有我")]).trimmed_history().is_empty());
+        assert!(request(vec![assistant("只有我")])
+            .trimmed_history()
+            .is_empty());
     }
 
     #[test]

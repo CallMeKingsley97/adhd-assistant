@@ -35,6 +35,14 @@ pub struct RecordingPlatform {
     pub fullscreen: std::sync::atomic::AtomicBool,
     /// `set_bar_visible` 收到的最后一次值。
     pub bar_visible: std::sync::atomic::AtomicBool,
+    /// 记录通知调用（标题、正文）；测试可注入通知失败。
+    pub notifications: std::sync::Mutex<Vec<(String, String)>>,
+    pub fail_notification: std::sync::atomic::AtomicBool,
+    pub notification_attempts: std::sync::atomic::AtomicUsize,
+    /// 暂停通知 future，验证提醒锚在 await 前已推进且不重复准入。
+    pub block_notification: std::sync::atomic::AtomicBool,
+    pub notification_started: tokio::sync::Notify,
+    pub notification_release: tokio::sync::Notify,
 }
 
 impl RecordingPlatform {
@@ -90,7 +98,18 @@ impl Platform for RecordingPlatform {
         }
         Ok(())
     }
-    async fn notify(&self, _title: &str, _body: &str) -> Result<(), PlatformError> {
+    async fn notify(&self, title: &str, body: &str) -> Result<(), PlatformError> {
+        self.notification_attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.block_notification.load(std::sync::atomic::Ordering::SeqCst) {
+            self.notification_started.notify_one();
+            self.notification_release.notified().await;
+        }
+        if self.fail_notification.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(PlatformError::Other("injected notification failure".into()));
+        }
+        if let Ok(mut calls) = self.notifications.lock() {
+            calls.push((title.to_string(), body.to_string()));
+        }
         Ok(())
     }
     async fn set_autostart(&self, _enabled: bool) -> Result<(), PlatformError> {
@@ -136,8 +155,8 @@ pub struct ManualClock {
 }
 
 struct ManualClockInner {
-    base_ms: u64,
-    now_ms: std::sync::atomic::AtomicU64,
+    wall_ms: std::sync::atomic::AtomicI64,
+    mono_ms: std::sync::atomic::AtomicU64,
 }
 
 impl ManualClock {
@@ -145,32 +164,36 @@ impl ManualClock {
         let base = 1_800_000_000_000u64;
         Self {
             inner: Arc::new(ManualClockInner {
-                base_ms: base,
-                now_ms: std::sync::atomic::AtomicU64::new(base),
+                wall_ms: std::sync::atomic::AtomicI64::new(base as i64),
+                mono_ms: std::sync::atomic::AtomicU64::new(0),
             }),
         }
     }
 
     /// 让时钟前进若干秒。
     pub fn advance_secs(&self, secs: u64) {
-        self.inner
-            .now_ms
-            .fetch_add(secs * 1000, std::sync::atomic::Ordering::SeqCst);
+        self.advance_wall_secs(secs as i64);
+        self.advance_monotonic_ms(secs * 1000);
+    }
+
+    pub fn advance_wall_secs(&self, secs: i64) {
+        self.inner.wall_ms.fetch_add(secs * 1000, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn advance_monotonic_ms(&self, ms: u64) {
+        self.inner.mono_ms.fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
 impl crate::clock::ClockSource for ManualClock {
     fn wall_now(&self) -> adhd_domain::Timestamp {
         chrono::DateTime::from_timestamp_millis(
-            self.inner.now_ms.load(std::sync::atomic::Ordering::SeqCst) as i64,
+            self.inner.wall_ms.load(std::sync::atomic::Ordering::SeqCst),
         )
         .expect("valid timestamp")
     }
     fn monotonic_elapsed_ms(&self) -> u64 {
-        self.inner
-            .now_ms
-            .load(std::sync::atomic::Ordering::SeqCst)
-            .saturating_sub(self.inner.base_ms)
+        self.inner.mono_ms.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -213,6 +236,26 @@ pub fn fixture_with_clock() -> (Fixture, ManualClock) {
         crypto,
     );
     (Fixture { ctx }, manual)
+}
+
+/// 可推进单调时钟 + 可记录通知的平台夹具。
+pub fn fixture_with_clock_and_platform() -> (Fixture, ManualClock, Arc<RecordingPlatform>) {
+    let manual = ManualClock::new();
+    let name = uuid::Uuid::now_v7().simple();
+    let path = format!("file:adhd_shell_test_{name}?mode=memory&cache=shared");
+    let writer = open_connection(&path, false).expect("open in-memory writer");
+    migrate::apply(&writer).expect("apply migrations");
+    let db = DbClient::start(writer, &path).expect("start DbClient");
+    let crypto = Crypto::from_key_bytes(&[9u8; KEY_LEN]);
+    let platform = Arc::new(RecordingPlatform::default());
+    let ctx = AppContext::new(
+        db,
+        AppSettings::default(),
+        platform.clone(),
+        Clock::with_source(Arc::new(manual.clone())),
+        crypto,
+    );
+    (Fixture { ctx }, manual, platform)
 }
 
 /// 指定初始设置。

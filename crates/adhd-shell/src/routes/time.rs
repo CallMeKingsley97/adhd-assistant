@@ -7,8 +7,8 @@
 //! - 跨零点按**结束时刻的本地日历日**整体归属，不拆分、不重复计；
 //!   时间轴色块在当日 00:00 处裁剪并置 `clipped_start = true`（前端标「延续」），
 //!   但总时长仍按完整 `actual_sec` 计入；
-//! - 进行中会话的时长 = 查询时刻的 [`crate::scheduler::elapsed_sec`]（与调度器同一函数）；
-//! - 暂停会话的绘制区间是**近似**：`started_at` 在 resume 时被重置，存储无法还原
+//! - 进行中会话的时长 = SessionOps 中的单调累计（与调度器同一计时事实）；
+//! - 暂停会话的绘制区间是**近似**：独立 `paused_at` 锚定终点，仍无法还原
 //!   暂停前的区间分布。统一规则「终点锚定、长度 = actual_sec」保证色块不越过结束时刻、
 //!   不与其他会话重叠（同一时刻至多一个进行中会话），且当日块长之和与总时长一致。
 
@@ -19,11 +19,11 @@ use adhd_domain::time::{
     validate_range, TimeDay, TimeOverview, TimeSession, TimeTaskTotal, MAX_OVERVIEW_SESSIONS,
 };
 use adhd_domain::{Date, Timestamp};
+use adhd_store::repo::local_date_range_utc;
 use adhd_store::repo::sessions::{self, SessionRow};
-use chrono::{Local, TimeZone};
+use chrono::Local;
 
 use crate::app_context::AppContext;
-use crate::scheduler::elapsed_sec;
 
 /// 时间页总览。
 ///
@@ -33,21 +33,24 @@ pub async fn overview(ctx: &AppContext, range: DateRange) -> Result<TimeOverview
     // 1. 范围校验（E001；文案与 review.rs 一致）
     validate_range(&range)?;
 
-    // 2. 查询时刻（进行中会话的归属日与时长都以它为锚）
-    let now = ctx.clock.now();
-
     // 3. 本地日边界 → UTC 半开窗口
-    let from_utc = local_midnight(range.from);
-    let to_utc =
-        local_midnight(range.to.succ_opt().ok_or_else(|| {
-            AppError::new(ErrorCode::E001).with_detail("range.to 超出可表示日期")
-        })?);
+    if range.to.succ_opt().is_none() {
+        return Err(AppError::new(ErrorCode::E001).with_detail("range.to 超出可表示日期"));
+    }
+    let (from_utc, to_utc) = local_date_range_utc(range.from, range.to)?;
 
     // 4. 单条 JOIN 查询（参数化；见 sessions::list_for_time）
-    let rows = ctx
-        .db
-        .read(move |conn| sessions::list_for_time(conn, from_utc, to_utc))
-        .map_err(AppError::from)?;
+    let (now, rows) = {
+        let timing = ctx.session_ops.lock()?;
+        let now = ctx.clock.now();
+        let mono_now = ctx.clock.elapsed_ms();
+        let rows = ctx.db.read(move |conn| sessions::list_for_time(conn, from_utc, to_utc))?;
+        let rows: Vec<_> = rows.into_iter().map(|row| {
+            let live = timing.elapsed_sec(&row.session, mono_now);
+            (row, live)
+        }).collect();
+        (now, rows)
+    };
 
     // 5. 上限保护：超限报错而不是静默截断（LIMIT 2001 由存储层提供）
     if rows.len() > MAX_OVERVIEW_SESSIONS {
@@ -71,8 +74,8 @@ pub async fn overview(ctx: &AppContext, range: DateRange) -> Result<TimeOverview
         .collect();
     let mut active_session_id: Option<adhd_domain::ids::SessionId> = None;
 
-    for row in rows {
-        let Some(session) = build_time_session(&row, now, &range) else {
+    for (row, live) in rows {
+        let Some(session) = build_time_session(&row, live, now, &range)? else {
             continue;
         };
         let day = session.display_start_at.with_timezone(&Local).date_naive();
@@ -145,7 +148,7 @@ fn range_contains(range: &DateRange, day: Date) -> bool {
 }
 
 /// 单行 → `TimeSession`；不纳入本次统计时返回 `None`。
-fn build_time_session(row: &SessionRow, now: Timestamp, range: &DateRange) -> Option<TimeSession> {
+fn build_time_session(row: &SessionRow, live: u32, now: Timestamp, range: &DateRange) -> Result<Option<TimeSession>, AppError> {
     let session = &row.session;
     let (anchor, live_sec, end): (Timestamp, u32, Timestamp) =
         if session.state == SessionState::Finished {
@@ -155,38 +158,35 @@ fn build_time_session(row: &SessionRow, now: Timestamp, range: &DateRange) -> Op
                     session_id = %session.id,
                     "finished session missing ended_at; skipped from time overview"
                 );
-                return None;
+                return Ok(None);
             };
             if session.actual_sec == 0 {
-                return None;
+                return Ok(None);
             }
             (ended, session.actual_sec, ended)
         } else {
-            let live = elapsed_sec(session, now);
-            // 暂停时块冻结在「起点 + 已专注秒」，不随查询时刻漂移。
+            // 旧 NULL 行缺失暂停历史，保守取当前运行段起点，避免把累计时长加到新起点。
+            // Extend 不改 started_at，故旧锚也不会随延长或普通重读漂移。
             let end = if session.state == SessionState::Paused {
-                session
-                    .started_at
-                    .checked_add_signed(chrono::Duration::seconds(i64::from(live)))
-                    .unwrap_or(now)
+                row.paused_at.unwrap_or(session.started_at).min(now)
             } else {
                 now
             };
             (now, live, end)
         };
 
-    // 归属日：结束时刻（finished 用 ended_at，进行中用查询时刻）的本地日历日
+    // 归属日：finished 用 ended_at，进行中用查询时刻；暂停跨午夜仍裁剪为当日零高块。
     let day = anchor.with_timezone(&Local).date_naive();
     if !range_contains(range, day) {
-        return None;
+        return Ok(None);
     }
 
     let start = end
         .checked_sub_signed(chrono::Duration::seconds(i64::from(live_sec)))
         .unwrap_or(end);
-    let (display_start_at, display_end_at, clipped_start) = clip_to_day(day, start, end);
+    let (display_start_at, display_end_at, clipped_start) = clip_to_day(day, start, end)?;
 
-    Some(TimeSession {
+    Ok(Some(TimeSession {
         id: session.id,
         task_id: session.task_id,
         task_title: row.task_title.clone(),
@@ -198,39 +198,23 @@ fn build_time_session(row: &SessionRow, now: Timestamp, range: &DateRange) -> Op
         display_start_at,
         display_end_at,
         clipped_start,
-    })
-}
-
-/// 本地日边界（UTC 时刻）。
-///
-/// 正确处理 DST：本地 00:00 不存在时取最早的有效时刻（`earliest`）；
-/// 理论上不存在的日期兜底为 UTC 0 点。
-fn local_midnight(date: Date) -> Timestamp {
-    let naive = date
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight is always a valid naive datetime");
-    Local
-        .from_local_datetime(&naive)
-        .earliest()
-        .map(|dt| dt.with_timezone(&chrono::Utc))
-        .unwrap_or_else(|| naive.and_utc())
+    }))
 }
 
 /// 把 `[start, end]` 裁剪到 `day` 的本地 00:00..24:00。
 ///
 /// 返回 `(display_start, display_end, clipped_start)`；区间单调且始终落在当日边界内。
 /// 极端情况（暂停跨夜导致 `end < 当日 00:00`）返回零高块但仍计入总时长。
-fn clip_to_day(day: Date, start: Timestamp, end: Timestamp) -> (Timestamp, Timestamp, bool) {
-    let day_start = local_midnight(day);
-    let day_end = local_midnight(day.succ_opt().unwrap_or(day));
+fn clip_to_day(day: Date, start: Timestamp, end: Timestamp) -> Result<(Timestamp, Timestamp, bool), AppError> {
+    let (day_start, day_end) = local_date_range_utc(day, day)?;
 
     if end < day_start {
-        return (day_start, day_start, true);
+        return Ok((day_start, day_start, true));
     }
     let clipped_start = start < day_start;
     let clamped_end = end.min(day_end);
     let clamped_start = start.max(day_start).min(clamped_end);
-    (clamped_start, clamped_end, clipped_start)
+    Ok((clamped_start, clamped_end, clipped_start))
 }
 
 #[cfg(test)]
@@ -240,10 +224,15 @@ mod tests {
     use adhd_domain::ids::{SessionId, TaskId};
     use adhd_domain::session::SessionState;
     use adhd_store::codec;
+    use adhd_store::repo::local_day_start_utc;
     use rusqlite::params;
 
     fn d(y: i32, m: u32, day: u32) -> Date {
         Date::from_ymd_opt(y, m, day).expect("测试日期必须合法")
+    }
+
+    fn local_midnight(date: Date) -> Timestamp {
+        local_day_start_utc(date).expect("测试日期在本地必须存在")
     }
 
     fn ts_at(date: Date, hour: u32, minute: u32) -> Timestamp {
@@ -253,6 +242,62 @@ mod tests {
                 i64::from(hour) * 60 + i64::from(minute),
             ))
             .expect("测试时间必须可表示")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_time_overview_covers_real_dst_and_midnight_gaps() {
+        for (zone, date) in [
+            ("Asia/Shanghai", "2026-12-04"),
+            ("America/Los_Angeles", "2026-12-04"),
+            ("America/New_York", "2026-03-08"),
+            ("America/New_York", "2026-11-01"),
+            ("America/Sao_Paulo", "2018-11-04"),
+            ("Pacific/Apia", "2011-12-30"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "routes::time::tests::local_time_overview_timezone_probe", "--nocapture"])
+                .env("TZ", zone)
+                .env("ADHD_TIME_DATE_PROBE", date)
+                .output().expect("运行独立时区时间页回归");
+            assert!(output.status.success(), "{zone}/{date}: {}{}",
+                String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_time_overview_timezone_probe() {
+        let Ok(raw) = std::env::var("ADHD_TIME_DATE_PROBE") else { return; };
+        let date = codec::parse_date(&raw).unwrap();
+        let f = fixture();
+        let range = DateRange { from: date, to: date };
+        if raw == "2011-12-30" {
+            assert_eq!(overview(&f.ctx, range).await.unwrap_err().code, ErrorCode::E001);
+            return;
+        }
+        let (start, end) = local_date_range_utc(date, date).unwrap();
+        let task = seed_ready_task(&f.ctx, "写周报");
+        for ended in [
+            start - chrono::Duration::milliseconds(1),
+            start,
+            start + chrono::Duration::minutes(10),
+            end - chrono::Duration::milliseconds(1),
+            end,
+        ] {
+            insert_session(&f.ctx, task, SessionState::Finished,
+                ended - chrono::Duration::minutes(10), Some(ended), 600);
+        }
+        let result = overview(&f.ctx, range).await.unwrap();
+        let day = day_with_date(&result, date);
+        assert_eq!(day.sessions.len(), 3, "本地窗口必须左闭右开");
+        assert_eq!(day.total_actual_sec, 1800);
+        assert_eq!(day.sessions[0].display_start_at, start);
+        assert_eq!(day.sessions[0].display_end_at, start);
+        assert!(day.sessions[0].clipped_start);
+        assert!(day.sessions.iter().all(|session|
+            session.display_start_at >= start && session.display_end_at < end));
+        assert_eq!(day.sessions.last().unwrap().ended_at, Some(end - chrono::Duration::milliseconds(1)));
     }
 
     /// 直接写一条会话（绕过状态机），用于构造历史数据。
@@ -293,6 +338,12 @@ mod tests {
                 Ok(())
             })
             .expect("insert session");
+        if matches!(state, SessionState::Running | SessionState::Overtime) {
+            // 此 fixture 的 live 行模拟同进程成功启动；历史行读取不能自动建锚。
+            let mut timing = ctx.session_ops.lock().unwrap();
+            let session = ctx.db.read(move |conn| sessions::get(conn, id)).unwrap();
+            timing.register(&session, ctx.clock.elapsed_ms());
+        }
         id
     }
 
@@ -368,14 +419,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn paused_session_block_freezes_at_started_plus_actual() {
-        let f = fixture();
+    async fn legacy_paused_session_uses_stable_conservative_anchor() {
+        let (f, clock) = fixture_with_clock();
         let task = seed_ready_task(&f.ctx, "读论文");
         let today = f.ctx.today_local();
-        let started = ts_at(today, 10, 0);
+        let started = f.ctx.clock.now() - chrono::Duration::minutes(5);
         insert_session(&f.ctx, task, SessionState::Paused, started, None, 300);
 
-        let overview = overview(
+        let first = overview(
             &f.ctx,
             DateRange {
                 from: today,
@@ -384,16 +435,83 @@ mod tests {
         )
         .await
         .unwrap();
-        let session = &day_with_date(&overview, today).sessions[0];
+        let session = &day_with_date(&first, today).sessions[0];
         assert_eq!(session.actual_sec, 300);
         assert_eq!(
             session.display_end_at,
-            started + chrono::Duration::seconds(300),
-            "暂停块不随时间漂移"
+            started,
+            "旧记录不能把累计时长加到恢复后的新起点"
         );
-        assert_eq!(session.display_start_at, started);
+        assert_eq!(session.display_start_at, started - chrono::Duration::seconds(300));
+        assert!(session.display_end_at <= f.ctx.clock.now());
         assert_eq!(session.state, SessionState::Paused);
-        assert_eq!(overview.active_session_id, Some(session.id));
+        assert_eq!(first.active_session_id, Some(session.id));
+        clock.advance_secs(600);
+        let id = session.id;
+        let now = f.ctx.clock.now();
+        f.ctx.db.write_tx(move |tx| sessions::extend_in_tx(tx, id, 5, now).map(|_| ())).unwrap();
+        let again = overview(&f.ctx, DateRange { from: today, to: today }).await.unwrap();
+        let reread = &day_with_date(&again, today).sessions[0];
+        assert_eq!(reread.display_start_at, session.display_start_at);
+        assert_eq!(reread.display_end_at, session.display_end_at);
+    }
+
+    #[tokio::test]
+    async fn second_pause_ends_at_real_anchor_and_extend_or_requery_cannot_move_it() {
+        let (f, clock) = fixture_with_clock();
+        let task = seed_ready_task(&f.ctx, "读论文");
+        let started = crate::routes::session::start(&f.ctx, task, 0, 25).await.unwrap();
+        clock.advance_secs(600);
+        crate::routes::session::pause(&f.ctx, started.id).await.unwrap();
+        clock.advance_secs(600);
+        crate::routes::session::resume(&f.ctx, started.id).await.unwrap();
+        clock.advance_secs(300);
+        let paused_at = f.ctx.clock.now();
+        let paused = crate::routes::session::pause(&f.ctx, started.id).await.unwrap();
+        assert_eq!(paused.actual_sec, 900);
+        let day = f.ctx.today_local();
+        let range = DateRange { from: day, to: day };
+        let first = overview(&f.ctx, range.clone()).await.unwrap();
+        let block = &day_with_date(&first, day).sessions[0];
+        assert_eq!(block.display_end_at, paused_at, "不能把前一段10分钟重复加到恢复起点");
+        assert_eq!(block.display_start_at, paused_at - chrono::Duration::seconds(900));
+        assert!(block.display_end_at <= f.ctx.clock.now());
+
+        clock.advance_secs(600);
+        crate::routes::session::extend(&f.ctx, started.id, 5).await.unwrap();
+        crate::routes::session::pause(&f.ctx, started.id).await.unwrap();
+        let again = overview(&f.ctx, range.clone()).await.unwrap();
+        let reread = &day_with_date(&again, day).sessions[0];
+        assert_eq!(reread.display_start_at, block.display_start_at);
+        assert_eq!(reread.display_end_at, block.display_end_at);
+        assert_eq!(reread.actual_sec, 900);
+        let rows = f.ctx.db.read(move |conn| sessions::list_for_time(conn,
+            paused_at - chrono::Duration::days(1), paused_at + chrono::Duration::days(2))).unwrap();
+        assert_eq!(rows[0].paused_at, Some(paused_at), "聚合重读必须带回同一持久锚");
+
+        // 按既有进行中归属规则，跨午夜展示可裁为当日零高块，但持久暂停锚不变。
+        clock.advance_secs(86_400);
+        let next_day = f.ctx.today_local();
+        let crossed = overview(&f.ctx, DateRange { from: day, to: next_day }).await.unwrap();
+        let today_block = &day_with_date(&crossed, next_day).sessions[0];
+        assert_eq!(today_block.display_start_at, local_midnight(next_day));
+        assert_eq!(today_block.display_end_at, local_midnight(next_day));
+        assert!(today_block.display_end_at <= f.ctx.clock.now());
+        let raw: Option<String> = f.ctx.db.read(move |conn| Ok(conn.query_row(
+            "SELECT paused_at FROM sessions WHERE id = ?1", [started.id.to_string()], |row| row.get(0),
+        )?)).unwrap();
+        assert_eq!(raw.unwrap(), codec::fmt_ts(&paused_at));
+    }
+
+    #[tokio::test]
+    async fn legacy_future_start_is_clamped_to_query_time() {
+        let (f, _) = fixture_with_clock();
+        let task = seed_ready_task(&f.ctx, "读论文");
+        let now = f.ctx.clock.now();
+        insert_session(&f.ctx, task, SessionState::Paused, now + chrono::Duration::hours(1), None, 900);
+        let date = f.ctx.today_local();
+        let result = overview(&f.ctx, DateRange { from: date, to: date }).await.unwrap();
+        assert_eq!(day_with_date(&result, date).sessions[0].display_end_at, now);
     }
 
     #[tokio::test]
@@ -721,7 +839,7 @@ mod tests {
         let task = seed_ready_task(&f.ctx, "读论文");
         let today = f.ctx.today_local();
         let yesterday = today.pred_opt().expect("yesterday");
-        // 昨晚 23:00 暂停，冻结终点 23:05；查询时刻是今天 → 归属今天，块被压成零高。
+        // 旧记录保守冻结在昨晚23:00；查询时刻是今天 → 归属今天，块被压成零高。
         insert_session(
             &f.ctx,
             task,

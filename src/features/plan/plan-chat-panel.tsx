@@ -1,11 +1,12 @@
+import { useDataGuard } from "../../store/data.store";
 import { MessageCircle, Send, Sparkles, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import { cn } from "../../components/ui/cn";
 import { Textarea } from "../../components/ui/input";
-import { BUCKET_META } from "../../lib/domain";
+import { BUCKET_META, ENERGY_META } from "../../lib/domain";
 import {
   consentIdFromError,
   errorMessage,
@@ -15,6 +16,7 @@ import {
 } from "../../lib/errors";
 import type {
   ChatTurn,
+  DayPlan,
   EnergyLevel,
   PlanChatCandidate,
   PlanChatReply,
@@ -24,10 +26,11 @@ import type {
 } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
 import { ipc } from "../../lib/ipc";
-import { localDateString } from "../../lib/time";
+import { syncCalendarDay, useCalendarStore } from "../../store/calendar.store";
 import { openWindow } from "../../lib/windows";
 import { usePlanStore } from "../../store/plan.store";
 import { useSettingsStore } from "../../store/settings.store";
+import { useTasksStore } from "../../store/tasks.store";
 import { useUiStore } from "../../store/ui.store";
 
 /** 一次发送最多携带的消息条数（与后端 `MAX_CHAT_MESSAGES` 一致）。 */
@@ -36,6 +39,7 @@ const MAX_CHAT_MESSAGES = 12;
 const MAX_MESSAGE_CHARS = 1000;
 /** 超出容量 20% 才需要二次确认（与计划页既有阈值一致）。 */
 const CAPACITY_CONFIRM_RATIO = 1.2;
+const MAX_PLAN_ITEMS = 30;
 /**
  * 后端「同意已授予、但云端开关关闭」的专属文案 key（`consent_gate.rs`）。
  *
@@ -54,7 +58,39 @@ interface ChatMessage {
   text: string;
 }
 
+/** 与服务端相同：旧项保留原序，可编辑项采用草稿，锁定项恢复旧桶和分钟。 */
+function mergeDraftWithPlan(items: PlanItemInput[], plan: DayPlan | null, tasks: Map<string, Task>) {
+  const invalid = (error: string) => ({ items: [] as PlanItemInput[], error });
+  const existing = new Map((plan?.items ?? []).map((item) => [item.taskId, item]));
+  const draft = new Map<string, PlanItemInput>();
+  if (items.length > MAX_PLAN_ITEMS) return invalid("今天最多安排 30 件，请调整草稿后再应用。");
+  for (const item of [...(plan?.items ?? []), ...items]) {
+    const task = tasks.get(item.taskId);
+    if (!task) return invalid("有任务无法读取，请重新读取任务后再应用。");
+    const editable = task.status === "ready" || task.status === "scheduled";
+    const locked = existing.has(item.taskId) && (task.status === "active" || task.status === "done");
+    if (!editable && !locked) return invalid("有任务已不能安排，请重新整理草稿后再应用。");
+    if (!Object.prototype.hasOwnProperty.call(BUCKET_META, item.bucket) || !Number.isInteger(item.plannedMin) || item.plannedMin < 1 || item.plannedMin > 480) {
+      return invalid("草稿的分组或预留时间无效，请重新整理。");
+    }
+  }
+  for (const item of items) {
+    if (draft.has(item.taskId)) return invalid("草稿包含重复任务，请重新整理。");
+    draft.set(item.taskId, item);
+  }
+  const merged = (plan?.items ?? []).map((item) => {
+    const task = tasks.get(item.taskId)!;
+    const next = task.status === "ready" || task.status === "scheduled" ? draft.get(item.taskId) ?? item : item;
+    return { taskId: next.taskId, bucket: next.bucket, plannedMin: next.plannedMin };
+  });
+  merged.push(...items.filter((item) => !existing.has(item.taskId)));
+  if (merged.length > MAX_PLAN_ITEMS) return invalid("保留既有安排后超过 30 件，请调整计划后再应用。");
+  return { items: merged, error: null };
+}
+
 export interface PlanChatPanelProps {
+  targetDay: string;
+  targetRevision: number;
   candidates: Task[];
   picked: Record<string, PickedItem>;
   energy: EnergyLevel | null;
@@ -73,12 +109,26 @@ export interface PlanChatPanelProps {
  * - 任何失败都不调用 `setItems`；
  * - 草稿应用必须先经用户确认（超容量 20% 再确认一次），应用后不自动开始会话。
  */
-export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChatPanelProps) {
+export function PlanChatPanel(props: PlanChatPanelProps) {
+  return <PlanDayChatPanel key={`${props.targetDay}:${props.targetRevision}`} {...props} />;
+}
+
+function PlanDayChatPanel({ targetDay, targetRevision, candidates, picked, energy, capacity }: PlanChatPanelProps) {
+  const isDataCurrent = useDataGuard();
+  const isCurrent = useCallback(
+    () => {
+      const currentDay = syncCalendarDay();
+      return isDataCurrent() && currentDay === targetDay && useCalendarStore.getState().revision === targetRevision;
+    },
+    [isDataCurrent, targetDay, targetRevision],
+  );
   const cloudLlmEnabled = useSettingsStore((state) => state.settings?.cloudLlmEnabled ?? false);
   const consentGranted = useSettingsStore(
     (state) => state.consents.cloud_llm?.granted === true,
   );
   const showToast = useUiStore((state) => state.showToast);
+  const plan = usePlanStore((state) => state.plan?.date === targetDay ? state.plan : null);
+  const tasks = useTasksStore((state) => state.tasks);
 
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -89,14 +139,25 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
   const [draft, setDraft] = useState<PlanDraft | null>(null);
   const [draftErrorKey, setDraftErrorKey] = useState<string | null>(null);
   const [roundsToday, setRoundsToday] = useState<number | null>(null);
-  const [override, setOverride] = useState(false);
+  const [override, setOverride] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+  const applyInFlight = useRef(false);
   // 最后一次成功发起的用户文本：失败后输入框已清空，重试必须能取回这句话。
   const lastSent = useRef<string | null>(null);
 
-  const canSend = energy !== null && !sending;
+  const canSend = energy !== null && !sending && !applying;
+  const currentCapacity = energy ? ENERGY_META[energy].capacityMin : capacity;
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
+  const mergedDraft = draft ? mergeDraftWithPlan(draft.items, plan, tasksById) : null;
+
+  function confirmationKey(items: PlanItemInput[], currentPlan: DayPlan | null, facts: Map<string, Task>): string {
+    return JSON.stringify({ items, capacity: currentCapacity, plan: currentPlan?.updatedAt, statuses: items.map((item) => facts.get(item.taskId)?.status) });
+  }
+  const confirmed = mergedDraft && override === confirmationKey(mergedDraft.items, plan, tasksById);
 
   /** 同意后的统一收尾：开关关闭时不能再弹同意层，只能引导去设置打开。 */
   function afterConsentGranted(): void {
+    if (!isCurrent()) return;
     if (!(useSettingsStore.getState().settings?.cloudLlmEnabled ?? false)) {
       showToast("云端 AI 已同意，但开关还关着。去设置里打开「云端 AI」再回来。");
       void openWindow("settings");
@@ -107,16 +168,19 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
   }
 
   async function openPanel(): Promise<void> {
-    if (checking) return;
+    if (!isCurrent() || checking) return;
     setChecking(true);
     let status: Awaited<ReturnType<typeof ipc.planChatStatus>> | null = null;
     try {
       status = await ipc.planChatStatus();
+      if (!isCurrent()) return;
     } catch {
+      if (!isCurrent()) return;
       // 状态读取失败不阻断入口：发送时后端会给出准确原因。
     } finally {
-      setChecking(false);
+      if (isCurrent()) setChecking(false);
     }
+    if (!isCurrent()) return;
     // 是否可发送以服务端 `available` 为准：仅环境变量部署时快照为空，
     // 但后端运行时可用，必须放行（这正是 R2-002 的修复点）。
     if (status && !status.available) {
@@ -130,6 +194,7 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
     }
     if (!consentGranted) {
       useUiStore.getState().openConsent("cloud_llm", (granted) => {
+        if (!isCurrent()) return;
         if (granted) afterConsentGranted();
       });
       return;
@@ -145,8 +210,10 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
   }
 
   async function refreshStatus(): Promise<void> {
+    if (!isCurrent()) return;
     try {
       const status = await ipc.planChatStatus();
+      if (!isCurrent()) return;
       setRoundsToday(status.roundsToday);
     } catch {
       // 状态读取失败不影响发送：轮数展示缺失比拦住对话更糟。
@@ -159,17 +226,14 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
       title: task.title,
       estMin: task.estMin ?? null,
     }));
-    const selected: PlanItemInput[] = candidates
-      .filter((task) => Boolean(picked[task.id]))
-      .map((task) => ({
-        taskId: task.id,
-        bucket: picked[task.id]?.bucket ?? "want",
-        plannedMin: picked[task.id]?.plannedMin ?? 10,
-      }));
+    const selected: PlanItemInput[] = Object.entries(picked).map(([taskId, item]) => ({ taskId, ...item }));
+    if (selected.length > MAX_PLAN_ITEMS) throw new Error("今天最多安排 30 件，请调整计划后再和 AI 整理。");
+    const selection = mergeDraftWithPlan(selected, plan, tasksById);
+    if (selection.error) throw new Error(selection.error);
     return {
       energy: energy ?? ("e3" as EnergyLevel),
       // 服务端会按 energy 重算；这里填只是保持本地展示一致。
-      capacityMin: capacity,
+      capacityMin: currentCapacity,
       candidates: chatCandidates,
       selected,
     };
@@ -177,9 +241,16 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
 
   async function submit(text: string, appendUser: boolean): Promise<void> {
     const trimmed = text.trim();
-    if (!trimmed || sending) return;
+    if (!isCurrent() || !trimmed || sending || applyInFlight.current) return;
     if (energy === null) {
       showToast("先选一个能量档。");
+      return;
+    }
+    let context: ReturnType<typeof contextOf>;
+    try {
+      context = contextOf();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : errorMessage(caught));
       return;
     }
     lastSent.current = trimmed;
@@ -196,6 +267,7 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
     setError(null);
     setDraft(null);
     setDraftErrorKey(null);
+    setOverride(null);
 
     try {
       // 后端要求末条为 user、首条为 user；截断后若首条是 assistant，丢掉它。
@@ -210,13 +282,15 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
       }));
       const reply: PlanChatReply = await ipc.planChatSend({
         messages: trimmedTurns,
-        context: contextOf(),
+        context,
       });
+      if (!isCurrent()) return;
       setMessages((current) => [...current, { role: "assistant", text: reply.reply }]);
       setDraft(reply.draft ?? null);
       setDraftErrorKey(reply.draftErrorKey ?? null);
       setRoundsToday(reply.roundsToday);
     } catch (caught) {
+      if (!isCurrent()) return;
       if (isCrisisIntercepted(caught)) {
         useUiStore.getState().openCrisis();
         return;
@@ -233,6 +307,7 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
       if (isConsentRequired(caught)) {
         const consentId = consentIdFromError(caught);
         useUiStore.getState().openConsent(consentId ?? "cloud_llm", (granted) => {
+          if (!isCurrent()) return;
           if (granted) afterConsentGranted();
         });
         return;
@@ -243,7 +318,7 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
           : errorMessage(caught),
       );
     } finally {
-      setSending(false);
+      if (isCurrent()) setSending(false);
     }
   }
 
@@ -258,20 +333,39 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
     void submit(text, false);
   }
 
-  async function applyDraft(items: PlanItemInput[]): Promise<void> {
-    const total = items.reduce((sum, item) => sum + item.plannedMin, 0);
-    if (!override && total > capacity * CAPACITY_CONFIRM_RATIO) {
-      setOverride(true);
+  async function applyDraft(): Promise<void> {
+    if (!isCurrent() || !draft || sending || applyInFlight.current) return;
+    const storedPlan = usePlanStore.getState().plan;
+    const currentPlan = storedPlan?.date === targetDay ? storedPlan : null;
+    const facts = new Map(useTasksStore.getState().tasks.map((task) => [task.id, task]));
+    const merged = mergeDraftWithPlan(draft.items, currentPlan, facts);
+    if (merged.error) {
+      setOverride(null);
+      setError(merged.error);
       return;
     }
+    const total = merged.items.reduce((sum, item) => sum + item.plannedMin, 0);
+    const key = confirmationKey(merged.items, currentPlan, facts);
+    if (override !== key && total > currentCapacity * CAPACITY_CONFIRM_RATIO) {
+      setOverride(key);
+      return;
+    }
+    applyInFlight.current = true;
+    setApplying(true);
+    setError(null);
     try {
-      await usePlanStore.getState().setItems(localDateString(), items);
+      await usePlanStore.getState().setItems(targetDay, merged.items);
+      if (!isCurrent()) return;
       setDraft(null);
-      setOverride(false);
+      setOverride(null);
       setOpen(false);
       showToast("已按 AI 的安排更新今日计划。");
     } catch (caught) {
+      if (!isCurrent()) return;
       setError(errorMessage(caught));
+    } finally {
+      applyInFlight.current = false;
+      if (isCurrent()) setApplying(false);
     }
   }
 
@@ -292,13 +386,13 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
     );
   }
 
-  const draftTasks = draft
-    ? draft.items.map((item) => ({
+  const draftTasks = mergedDraft
+    ? mergedDraft.items.map((item) => ({
         item,
-        title: candidates.find((task) => task.id === item.taskId)?.title ?? "这件事",
+        title: tasksById.get(item.taskId)!.title,
       }))
     : [];
-  const draftTotal = draft?.items.reduce((sum, item) => sum + item.plannedMin, 0) ?? 0;
+  const draftTotal = mergedDraft?.items.reduce((sum, item) => sum + item.plannedMin, 0) ?? 0;
 
   return (
     <Card className="p-0">
@@ -366,12 +460,13 @@ export function PlanChatPanel({ candidates, picked, energy, capacity }: PlanChat
             ))}
           </ul>
           <div className="mt-2 flex items-center justify-between gap-2">
-            <p className="num t-micro text-ink-3">共 {draftTotal} 分钟 · 今天容量约 {capacity} 分钟</p>
-            <Button variant="ink" size="sm" onClick={() => void applyDraft(draft.items)}>
-              {override ? "仍然应用" : "整体应用"}
+            <p className="num t-micro text-ink-3">共 {draftTotal} 分钟 · 今天容量约 {currentCapacity} 分钟</p>
+            <Button variant="ink" size="sm" disabled={sending || applying} onClick={() => void applyDraft()}>
+              {confirmed ? "仍然应用" : "整体应用"}
             </Button>
           </div>
-          {override ? (
+          {mergedDraft?.error ? <p role="alert" className="t-caption mt-1 text-ink">{mergedDraft.error}</p> : null}
+          {confirmed ? (
             <p className="t-micro mt-1 text-ink-2">超过容量约 20%，仍然可以这样安排。</p>
           ) : null}
         </div>

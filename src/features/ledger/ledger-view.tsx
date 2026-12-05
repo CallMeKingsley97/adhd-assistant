@@ -1,3 +1,4 @@
+import { useDataGuard } from "../../store/data.store";
 import { useEffect, useState } from "react";
 
 import { EvidenceCard } from "../../components/evidence-card";
@@ -19,6 +20,7 @@ import { DayReviewCard } from "./day-review";
 
 /** 账本：最近 7 天，按时间倒序（今天在最上面），每天最多三行记录；不显示比率/连续天数。 */
 export function LedgerView() {
+  const isCurrent = useDataGuard();
   const tasks = useTasksStore((state) => state.tasks);
   const [events, setEvents] = useState<EvidenceEvent[]>([]);
   const [review, setReview] = useState<DayReview | null>(null);
@@ -35,21 +37,21 @@ export function LedgerView() {
           ipc.evidenceList({ from: dateOffsetString(-6), to: today }),
           ipc.reviewDay(today),
         ]);
-        if (!alive) return;
+        if (!alive || !isCurrent()) return;
         setEvents(list);
         setReview(day);
         setError(null);
       } catch (caught) {
-        if (alive) setError(errorMessage(caught));
+        if (alive && isCurrent()) setError(errorMessage(caught));
       } finally {
-        if (alive) setLoading(false);
+        if (alive && isCurrent()) setLoading(false);
       }
     }
     void load();
     return () => {
       alive = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, isCurrent]);
 
   if (loading) {
     return <p className="t-body py-10 text-center text-ink-2">正在翻这几天的记录…</p>;

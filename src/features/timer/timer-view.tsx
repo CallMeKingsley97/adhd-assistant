@@ -1,6 +1,7 @@
+import { useDataGuard } from "../../store/data.store";
 import { CircleHelp, Pause, Play, Square } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { RingTimer } from "../../components/ring-timer";
 import { Button } from "../../components/ui/button";
@@ -10,7 +11,7 @@ import { FINISH_OPTIONS, LOW_ENERGY_ENOUGH_COPY } from "../../lib/domain";
 import { errorMessage } from "../../lib/errors";
 import type { FinishOutcome, Task } from "../../lib/ipc";
 import { SPRING_UI } from "../../lib/motion";
-import { formatEndTime, formatOvertime, formatRemaining, parseTs } from "../../lib/time";
+import { formatEndTime, formatOvertime, formatRemaining } from "../../lib/time";
 import { cn } from "../../components/ui/cn";
 import { useSessionStore } from "../../store/session.store";
 import { useTasksStore } from "../../store/tasks.store";
@@ -25,8 +26,10 @@ export interface TimerViewProps {
  * 无催促文案、无失败状态；结束方式只有“记下来”。
  */
 export function TimerView({ onOpenBlocker }: TimerViewProps) {
+  const isCurrent = useDataGuard();
   const session = useSessionStore((state) => state.session);
   const tick = useSessionStore((state) => state.tick);
+  const tickReceivedAt = useSessionStore((state) => state.tickReceivedAt);
   const pause = useSessionStore((state) => state.pause);
   const resume = useSessionStore((state) => state.resume);
   const extend = useSessionStore((state) => state.extend);
@@ -37,11 +40,13 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [countdown, setCountdown] = useState(3);
-
-  const state = tick?.state ?? session?.state ?? "starting";
-  const remaining = tick?.remainingSec ?? Math.max(0, (session?.plannedSec ?? 0) - (session?.actualSec ?? 0));
-  const overtime = tick?.overtimeSec ?? 0;
+  const currentTick = tick && (!tick.sessionId || tick.sessionId === session?.id) ? tick : null;
+  const state = currentTick?.state ?? session?.state ?? "starting";
+  const remaining = currentTick?.remainingSec ?? Math.max(0, (session?.plannedSec ?? 0) - (session?.actualSec ?? 0));
+  const overtime = currentTick?.overtimeSec ?? 0;
+  // Starting 的三秒也由后端单调累计决定，重挂载不会重新给满三秒。
+  const elapsed = Math.max(0, session?.actualSec ?? 0, (session?.plannedSec ?? 0) - remaining + overtime);
+  const countdown = Math.max(0, 3 - elapsed);
   const task = session ? tasks.find((item) => item.id === session.taskId) ?? null : null;
   const step = session?.stepId
     ? task?.steps?.find((candidate) => candidate.id === session.stepId) ?? null
@@ -54,47 +59,39 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
     return `还剩 ${Math.max(1, Math.ceil(remaining / 60))} 分钟`;
   }, [state, remaining, overtime]);
 
-  useEffect(() => {
-    if (!session || session.state !== "starting") return undefined;
-    const startedAt = parseTs(session.startedAt);
-    const update = (): void => {
-      setCountdown(Math.max(0, 3 - Math.floor((Date.now() - startedAt) / 1000)));
-    };
-    update();
-    const timer = window.setInterval(update, 200);
-    return () => window.clearInterval(timer);
-  }, [session]);
-
   if (!session) return null;
 
-  const end = formatEndTime(session.startedAt, session.plannedSec);
+  const end = tickReceivedAt === null ? null : formatEndTime(tickReceivedAt, remaining);
   const isOvertime = state === "overtime";
   const display = isOvertime ? formatOvertime(overtime) : formatRemaining(remaining);
 
   async function run(action: () => Promise<void>): Promise<void> {
-    if (busy) return;
+    if (!isCurrent() || busy) return;
     setBusy(true);
     setActionError(null);
     try {
       await action();
     } catch (caught) {
+      if (!isCurrent()) return;
       setActionError(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 
   async function confirmFinish(): Promise<void> {
-    if (!finishKind) return;
+    if (!isCurrent() || !finishKind) return;
     setBusy(true);
     try {
       await finish({ kind: finishKind, note: note.trim() || null });
+      if (!isCurrent()) return;
       setFinishOpen(false);
       useUiStore.getState().showToast("记下了。");
     } catch (caught) {
+      if (!isCurrent()) return;
       useUiStore.getState().showToast(errorMessage(caught));
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
 
@@ -143,11 +140,11 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
           <p className="t-caption text-ink-3">已暂停，结束时间会顺延。</p>
         ) : isOvertime ? (
           <p className="t-caption text-overtime">时间到了，停下来也可以。</p>
-        ) : (
+        ) : end ? (
           <p className="num t-caption text-ink-2">
             预计 {end.time} 结束{end.crossesDay ? "（次日）" : ""}
           </p>
-        )}
+        ) : null}
       </div>
 
       <p aria-live="polite" className="sr-only">

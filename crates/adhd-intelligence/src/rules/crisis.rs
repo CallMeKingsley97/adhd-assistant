@@ -152,9 +152,18 @@ fn educational_context(text: &str, start: usize, end: usize) -> bool {
     // 教育/新闻语境（「自杀预防」「自杀率」「关于自杀」）不转介。
     const BEFORE: &[&str] = &["预防", "預防", "干预", "干預", "防范", "防範", "关于", "關於", "研究", "讨论", "討論", "报道", "報導", "新闻", "新聞"];
     const AFTER: &[&str] = &["预防", "預防", "干预", "干預", "防治", "率", "研究", "报道", "報導", "新闻", "新聞", "话题", "話題", "教育", "宣传", "宣傳", "热线", "熱線"];
-    let before_start = start.saturating_sub(24);
+    // 窗口按字节计数，但 Rust `str` 只能在字符边界切片。多字节文本中，
+    // `start - 24` 或 `end + 24` 可能落在字符内部；向外扩到最近边界，
+    // 保留原有窗口语义的同时避免合法 UTF-8 输入触发 panic。
+    let mut before_start = start.saturating_sub(24).min(text.len());
+    while before_start > 0 && !text.is_char_boundary(before_start) {
+        before_start -= 1;
+    }
     let before = &text[before_start..start];
-    let after_end = (end + 24).min(text.len());
+    let mut after_end = end.saturating_add(24).min(text.len());
+    while after_end < text.len() && !text.is_char_boundary(after_end) {
+        after_end += 1;
+    }
     let after = &text[end..after_end];
     BEFORE.iter().any(|w| before.contains(w)) || AFTER.iter().any(|w| after.contains(w))
 }
@@ -508,6 +517,22 @@ mod tests {
             "自杀新闻",
         ] {
             assert!(!detect(t).is_referral(), "教育语境误转介: {t}");
+        }
+    }
+
+    #[test]
+    fn educational_context_handles_unicode_window_boundaries() {
+        // 这些索引模拟匹配结果本身位于合法边界，但 24 字节窗口落在多字节字符内部。
+        // 只验证安全切片，不记录或传播任何用户输入。
+        let text = format!("{}needle{}", "🙂".repeat(10) + "a", "🙂".repeat(10));
+        let start = text.find("needle").expect("test marker");
+        let end = start + "needle".len();
+        let result = std::panic::catch_unwind(|| educational_context(&text, start, end));
+        assert!(result.is_ok(), "合法 UTF-8 窗口不得 panic");
+
+        for sample in ["a", "中文🙂mixed", "ASCII context"] {
+            let result = std::panic::catch_unwind(|| educational_context(sample, 0, 0));
+            assert!(result.is_ok(), "短文本和混合文本不得 panic");
         }
     }
 

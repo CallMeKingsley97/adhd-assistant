@@ -86,7 +86,7 @@ pub async fn compassion_get(
 
     // 「再说一句」轮换：按今天已生成的自我关怀条数选择模板变体，
     // 否则同一上下文每次都返回完全相同的文案，看起来像点击没反应。
-    let today = ctx.today();
+    let today = ctx.today_local();
     let crypto_for_variant = ctx.crypto.clone();
     let variant = ctx
         .db
@@ -140,6 +140,86 @@ mod tests {
 
     fn d(y: i32, m: u32, day: u32) -> Date {
         Date::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[tokio::test]
+    async fn local_review_uses_the_same_window_as_evidence_queries() {
+        let f = fixture();
+        let date = d(2026, 12, 4);
+        let (start, end) = adhd_store::repo::local_date_range_utc(date, date).unwrap();
+        let crypto = f.ctx.crypto.clone();
+        f.ctx.db.write_tx(move |tx| {
+            for (at, minutes) in [
+                (start - chrono::Duration::milliseconds(1), 99),
+                (start, 2),
+                (end - chrono::Duration::milliseconds(1), 3),
+                (end, 77),
+            ] {
+                evidence::insert_in_tx(tx, &crypto, &evidence::NewEvidence {
+                    id: adhd_domain::ids::EvidenceId::new(),
+                    kind: EvidenceKind::PartialProgress,
+                    task_id: None,
+                    session_id: None,
+                    minutes: Some(minutes),
+                    note: None,
+                    occurred_at: at,
+                })?;
+            }
+            Ok(())
+        }).unwrap();
+        let review = review_day(&f.ctx, date).await.unwrap();
+        let mut listed = evidence_list(&f.ctx, DateRange { from: date, to: date }).await.unwrap();
+        listed.reverse();
+        assert_eq!(review.evidence, listed);
+        assert_eq!(review.kind_count, 2);
+        assert_eq!(review.total_minutes, 5);
+        assert_eq!(review.evidence[0].at, start);
+        assert_eq!(review.evidence[1].at, end - chrono::Duration::milliseconds(1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_review_and_compassion_use_isolated_timezone_dates() {
+        for (zone, at) in [
+            ("Asia/Shanghai", "2026-12-03T16:30:00Z"),
+            ("America/Los_Angeles", "2026-12-04T00:30:00Z"),
+        ] {
+            for probe in [
+                "routes::review::tests::local_review_uses_the_same_window_as_evidence_queries",
+                "routes::review::tests::local_compassion_date_probe",
+            ] {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", probe, "--nocapture"])
+                    .env("TZ", zone)
+                    .env("ADHD_COMPASSION_DATE_PROBE", at)
+                    .output().expect("运行本地日回顾与关怀隔离测试");
+                assert!(output.status.success(), "{zone}/{probe}: {}{}",
+                    String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_compassion_date_probe() {
+        let Ok(raw) = std::env::var("ADHD_COMPASSION_DATE_PROBE") else { return; };
+        struct FixedClock(adhd_domain::Timestamp);
+        impl crate::clock::ClockSource for FixedClock {
+            fn wall_now(&self) -> adhd_domain::Timestamp { self.0 }
+            fn monotonic_elapsed_ms(&self) -> u64 { 0 }
+        }
+        let mut f = fixture();
+        let now = adhd_store::codec::parse_ts(&raw).unwrap();
+        f.ctx.clock = crate::clock::Clock::with_source(std::sync::Arc::new(FixedClock(now)));
+        assert_ne!(f.ctx.today(), f.ctx.today_local(), "fixture必须覆盖UTC/本地跨日");
+        grant(&f.ctx);
+        let input = CompassionCtx { evidence: None, task_title: Some("写周报".into()), tone: ToneStyle::Gentle };
+        let first = compassion_get(&f.ctx, input.clone()).await.unwrap();
+        let second = compassion_get(&f.ctx, input).await.unwrap();
+        assert_ne!(first.text, second.text, "本地新日的自我关怀记录必须参与轮换");
+        let review = review_day(&f.ctx, f.ctx.today_local()).await.unwrap();
+        assert_eq!(review.kind_count, 2);
+        assert!(review.evidence.iter().all(|event| event.at == now));
     }
 
     #[tokio::test]

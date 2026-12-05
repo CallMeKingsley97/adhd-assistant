@@ -18,6 +18,7 @@ import type {
   BarState,
   BlockerOption,
   BlockerType,
+  BreakdownStart,
   Bucket,
   CaptureRequest,
   CaptureResult,
@@ -59,6 +60,7 @@ import type {
   Step,
   StepKind,
   Task,
+  TaskFilter,
   TaskStatus,
   TimeDay,
   TimeOverview,
@@ -763,12 +765,12 @@ function elapsedSec(session: Session, meta: SessionMeta): number {
   return Math.max(0, Math.floor(ms / 1000));
 }
 
-function tickOf(session: Session, elapsed: number): {
-  remainingSec: number;
-  overtimeSec: number;
-  state: SessionState;
-} {
+function tickOf(session: Session, elapsed: number): import("./ipc").SessionTick {
   return {
+    hasSession: true,
+    sessionId: session.id,
+    plannedSec: session.plannedSec,
+    actualSec: elapsed,
     remainingSec: Math.max(0, session.plannedSec - elapsed),
     overtimeSec: Math.max(0, elapsed - session.plannedSec),
     state: session.state,
@@ -1021,13 +1023,13 @@ function pushEvidence(
 }
 
 function scheduleBreakdown(
-  requestId: string,
+  start: BreakdownStart,
   task: Task,
   granularity: Granularity,
   allowCloud: boolean,
   useAi: boolean,
 ): void {
-  const rule = ruleSteps(task.title, granularity);
+  const { requestId, parsed, steps: rule } = start;
   setTimeout(() => {
     if (state.cancelled.has(requestId)) return;
     emit(EVENTS.breakdownChunk, {
@@ -1040,7 +1042,7 @@ function scheduleBreakdown(
     emit(EVENTS.breakdownDone, {
       requestId,
       taskId: task.id,
-      parsed: parsedOf(task, rule, granularity, "rule"),
+      parsed,
       steps: rule,
       inference: "rule",
     });
@@ -1157,6 +1159,62 @@ function planTotal(plan: DayPlan): number {
   return plan.items.reduce((sum, item) => sum + item.plannedMin, 0);
 }
 
+const MAX_PLAN_ITEMS = 30;
+const compareRecentTasks = (a: Task, b: Task): number =>
+  parseTs(b.createdAt) - parseTs(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+function validPlanItem(item: PlanItemInput): boolean {
+  return typeof item?.taskId === "string" && ["must", "want", "tiny"].includes(item.bucket) &&
+    Number.isInteger(item.plannedMin) && item.plannedMin >= 1 && item.plannedMin <= 480;
+}
+
+function refreshPlanDone(plan: DayPlan): DayPlan {
+  for (const item of plan.items) item.done = state.tasks.get(item.taskId)?.status === "done";
+  plan.doneCount = plan.items.filter((item) => item.done).length;
+  return plan;
+}
+
+/** 单次同步读取形成内存快照；客户端标题、状态和 candidates 不参与事实判断。 */
+function planChatSnapshot(selected: PlanItemInput[], today: string, energy: EnergyLevel) {
+  const existing = clone(state.plans.get(today)?.items ?? []);
+  const facts = new Map(Array.from(state.tasks.values(), (task) => [task.id, clone(task)]));
+  const old = new Map(existing.map((item) => [item.taskId, item]));
+  const chosen = new Map(selected.map((item) => [item.taskId, item]));
+  const base = existing.map((item) => {
+    const task = facts.get(item.taskId);
+    return task?.status === "ready" || task?.status === "scheduled" ? chosen.get(item.taskId) ?? item : item;
+  });
+  base.push(...selected.filter((item) => !old.has(item.taskId)));
+  if (base.length > MAX_PLAN_ITEMS) return null;
+  for (const item of base) {
+    const status = facts.get(item.taskId)?.status;
+    if (status !== "ready" && status !== "scheduled" && !(old.has(item.taskId) && (status === "active" || status === "done"))) return null;
+  }
+  const additions = Array.from(facts.values())
+    .filter((task) => !old.has(task.id) && (task.status === "ready" || task.status === "scheduled"))
+    .sort(compareRecentTasks).slice(0, 7);
+  const ids = Array.from(new Set([...base.map((item) => item.taskId), ...additions.map((task) => task.id)]));
+  const candidates: PlanChatCandidate[] = ids.map((id) => {
+    const task = facts.get(id)!;
+    return { taskId: id, title: task.title, estMin: task.estMin ?? null };
+  });
+  return { existing, facts, candidates, selected: base, capacityMin: planCapacity(energy), energy };
+}
+
+function mergeMockPlanDraft(items: PlanItemInput[], snapshot: NonNullable<ReturnType<typeof planChatSnapshot>>): PlanItemInput[] | null {
+  const allowed = new Set(snapshot.candidates.map((item) => item.taskId));
+  const changes = new Map(items.map((item) => [item.taskId, item]));
+  if (items.length > MAX_PLAN_ITEMS || changes.size !== items.length || items.some((item) => !validPlanItem(item) || !allowed.has(item.taskId))) return null;
+  const oldIds = new Set(snapshot.existing.map((item) => item.taskId));
+  const merged = snapshot.existing.map((item) => {
+    const status = snapshot.facts.get(item.taskId)!.status;
+    const next = status === "ready" || status === "scheduled" ? changes.get(item.taskId) ?? item : item;
+    return { taskId: next.taskId, bucket: next.bucket, plannedMin: next.plannedMin };
+  });
+  merged.push(...items.filter((item) => !oldIds.has(item.taskId)));
+  return merged.length <= MAX_PLAN_ITEMS ? merged : null;
+}
+
 // ---------------------------------------------------------------------------
 // 命令实现
 // ---------------------------------------------------------------------------
@@ -1241,11 +1299,21 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
   },
 
   async task_list(raw) {
-    const filter = (raw.filter ?? {}) as { status?: TaskStatus; date?: string; limit?: number };
+    const filter = (raw.filter ?? {}) as TaskFilter;
     let tasks = Array.from(state.tasks.values());
     if (filter.status) tasks = tasks.filter((task) => task.status === filter.status);
-    if (filter.date) tasks = tasks.filter((task) => localDateString(new Date(task.createdAt)) === filter.date);
-    tasks.sort((a, b) => parseTs(b.createdAt) - parseTs(a.createdAt));
+    if (filter.date) tasks = tasks.filter((task) => new Date(task.createdAt).toISOString().slice(0, 10) === filter.date);
+    if (filter.cursor !== null && filter.cursor !== undefined) {
+      const split = filter.cursor.indexOf("|");
+      if (split <= 0 || split === filter.cursor.length - 1) return fail("E001", "cursor must be `{timestamp}|{id}`");
+      const at = filter.cursor.slice(0, split);
+      const id = filter.cursor.slice(split + 1);
+      tasks = tasks.filter((task) => {
+        const createdAt = new Date(task.createdAt).toISOString();
+        return createdAt < at || (createdAt === at && task.id < id);
+      });
+    }
+    tasks.sort(compareRecentTasks);
     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200);
     return tasks.slice(0, limit).map(hydrateTask);
   },
@@ -1303,7 +1371,7 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
     return null;
   },
 
-  async breakdown_begin(raw) {
+  async breakdown_begin(raw): Promise<BreakdownStart> {
     const task = state.tasks.get(String(raw.taskId));
     if (!task) return fail("E002", "task");
     const granularity = (raw.granularity ?? "L1") as Granularity;
@@ -1315,19 +1383,36 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
       return fail("E011", "referral");
     }
     const requestId = `req-${uuid()}`;
-    scheduleBreakdown(requestId, task, granularity, allowCloud, allowCloud);
-    return requestId;
+    const steps = ruleSteps(task.title, granularity);
+    const start: BreakdownStart = {
+      requestId,
+      taskId: task.id,
+      parsed: parsedOf(task, steps, granularity, "rule"),
+      steps,
+      mode: "rule",
+    };
+    scheduleBreakdown(start, task, granularity, allowCloud, allowCloud);
+    return start;
   },
 
-  async breakdown_regenerate(raw) {
+  async breakdown_regenerate(raw): Promise<BreakdownStart> {
     const task = state.tasks.get(String(raw.taskId));
     if (!task) return fail("E002", "task");
     const count = (state.regenCount.get(task.id) ?? 0) + 1;
     state.regenCount.set(task.id, count);
     const requestId = `regen-${uuid()}`;
     const useAi = count <= 3 && consentGranted("cloud_llm") && state.settings.cloudLlmEnabled;
-    scheduleBreakdown(requestId, task, task.granularity ?? "L1", useAi, useAi);
-    return requestId;
+    const granularity = task.granularity ?? "L1";
+    const steps = ruleSteps(task.title, granularity);
+    const start: BreakdownStart = {
+      requestId,
+      taskId: task.id,
+      parsed: parsedOf(task, steps, granularity, "rule"),
+      steps,
+      mode: "rule",
+    };
+    scheduleBreakdown(start, task, granularity, useAi, useAi);
+    return start;
   },
 
   async breakdown_apply(raw) {
@@ -1365,32 +1450,71 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
   async session_start(raw) {
     const task = state.tasks.get(String(raw.taskId));
     if (!task) return fail("E002", "task");
-    if (state.activeId) return fail("E003", "已有进行中的会话");
-    const plannedMin = Math.min(Math.max(Number(raw.plannedMin ?? 10), 1), 360);
-    const stepIndex = Math.max(0, Number(raw.stepIndex ?? 0));
+    const expected = raw.expectedActiveId == null ? null : String(raw.expectedActiveId);
+    if (expected ? expected !== state.activeId : Boolean(state.activeId)) {
+      return fail("E003", "当前会话已改变，请刷新后重试");
+    }
+    if (task.status === "done" || task.status === "archived") return fail("E003", "任务已完成或归档");
+    const requestedMin = Number(raw.plannedMin);
+    const stepIndex = Number(raw.stepIndex ?? 0);
+    if (!Number.isInteger(requestedMin) || requestedMin <= 0 || requestedMin > 65535 ||
+      !Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex > 65535) return fail("E001", "会话参数无效");
+    const plannedMin = Math.min(requestedMin, 360);
+    const old = expected ? state.sessions.get(expected) : null;
+    if (expected && (!old || old.state === "finished")) return fail("E003", "当前会话已改变");
     const steps = state.steps.get(task.id) ?? [];
     const time = nowIso();
     const session: Session = {
       id: uuid(),
       taskId: task.id,
-      stepId: steps[stepIndex]?.id ?? null,
+      stepId: (expected ? [...steps].sort((a, b) => a.seq - b.seq).find((step) => !step.completedAt) : steps[stepIndex])?.id ?? null,
       plannedSec: plannedMin * 60,
       startedAt: time,
       endedAt: null,
       actualSec: 0,
       state: "starting",
       endedReason: null,
-      continueOf: null,
+      continueOf: expected,
       createdAt: time,
       updatedAt: time,
     };
+    // 先完成验证、ID 分配和副本准备，之后同步提交；失败不能留下已结束的旧段。
+    const oldNext = old ? { ...old, state: "finished" as const, endedReason: "switch" as const,
+      endedAt: time, updatedAt: time,
+      actualSec: old.state === "starting" ? 0 : elapsedSec(old, state.sessionMeta.get(old.id) ?? { pausedAccumMs: 0, pausedAt: null }),
+    } : null;
+    const evidence: EvidenceEvent | null = oldNext && old?.state !== "starting" ? {
+      id: uuid(), kind: "partial_progress", taskId: oldNext.taskId,
+      minutes: Math.min(1440, Math.floor(oldNext.actualSec / 60)), note: null, at: time,
+    } : null;
+    const changedTasks = new Map<string, Task>();
+    if (oldNext) {
+      const oldTask = state.tasks.get(oldNext.taskId);
+      if (!oldTask) return fail("E002", "old task");
+      const nextTask = { ...oldTask };
+      if (old?.state !== "starting" || !["done", "archived"].includes(oldTask.status)) {
+        nextTask.status = old?.state === "starting" && [...state.plans.values()].some((plan) =>
+          plan.items.some((item) => item.taskId === oldTask.id)) ? "scheduled" : "ready";
+        nextTask.updatedAt = time;
+      }
+      changedTasks.set(nextTask.id, nextTask);
+    }
+    changedTasks.set(task.id, { ...task, status: "active", updatedAt: time });
+    const plans = [...state.plans.values()].filter((plan) => plan.items.some((item) => changedTasks.has(item.taskId))).map((plan) => {
+      const items = plan.items.map((item) => ({ ...item, done: (changedTasks.get(item.taskId) ?? state.tasks.get(item.taskId))?.status === "done" }));
+      return { ...plan, items, doneCount: items.filter((item) => item.done).length };
+    });
+    if (oldNext) state.sessions.set(oldNext.id, oldNext);
+    if (evidence) state.evidence.push(evidence);
+    for (const changed of changedTasks.values()) state.tasks.set(changed.id, changed);
+    for (const plan of plans) state.plans.set(plan.date, plan);
     state.sessions.set(session.id, session);
     state.sessionMeta.set(session.id, { pausedAccumMs: 0, pausedAt: null });
     state.activeId = session.id;
-    if (task.status !== "active") task.status = "active";
-    task.updatedAt = time;
     startTicker();
-    emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+    for (const changed of changedTasks.values()) emit(EVENTS.taskChanged, { taskId: changed.id, status: changed.status });
+    for (const plan of plans) emit(EVENTS.planChanged, clone(plan));
+    emit(EVENTS.sessionTick, tickOf(session, 0));
     emitBar();
     return clone(session);
   },
@@ -1432,11 +1556,19 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
   async session_finish(raw) {
     const session = state.sessions.get(String(raw.id));
     if (!session) return fail("E002", "session");
+    if (session.state === "finished") {
+      const active = state.activeId ? state.sessions.get(state.activeId) : null;
+      if (active) emit(EVENTS.sessionTick, tickOf(active, elapsedSec(active, state.sessionMeta.get(active.id) ?? { pausedAccumMs: 0, pausedAt: null })));
+      else emit(EVENTS.sessionTick, { hasSession: false, remainingSec: 0, overtimeSec: 0, plannedSec: 0, actualSec: 0 });
+      emitBar();
+      return clone(session);
+    }
     const outcome = (raw.outcome ?? { kind: "stopped_here" }) as FinishOutcome;
     const meta = state.sessionMeta.get(session.id) ?? { pausedAccumMs: 0, pausedAt: null };
     const wasStarting = session.state === "starting";
+    const cancelledStarting = wasStarting && outcome.kind !== "completed";
     const elapsed = elapsedSec(session, meta);
-    session.actualSec = elapsed;
+    session.actualSec = cancelledStarting ? 0 : elapsed;
     session.state = "finished";
     session.endedAt = nowIso();
     session.updatedAt = session.endedAt;
@@ -1447,20 +1579,40 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
 
     const task = state.tasks.get(session.taskId);
     if (task) {
-      if (outcome.kind === "completed" && session.stepId) {
-        const steps = state.steps.get(task.id) ?? [];
-        const step = steps.find((candidate) => candidate.id === session.stepId);
-        if (step) step.completedAt = nowIso();
-        const allDone = steps.length > 0 && steps.every((candidate) => candidate.completedAt);
-        task.status = allDone ? "done" : "ready";
-      } else if (task.status === "active") {
+      if (cancelledStarting) {
+        if (task.status !== "done" && task.status !== "archived") {
+          const scheduled = [...state.plans.values()].some((plan) =>
+            plan.items.some((item) => item.taskId === task.id),
+          );
+          task.status = scheduled ? "scheduled" : "ready";
+        }
+      } else if (outcome.kind === "completed") {
+        if (session.stepId) {
+          const steps = state.steps.get(task.id) ?? [];
+          const step = steps.find((candidate) => candidate.id === session.stepId);
+          if (step) step.completedAt ??= session.endedAt;
+          task.status = steps.every((candidate) => candidate.completedAt) ? "done" : "ready";
+        } else {
+          task.status = "done";
+        }
+      } else {
         task.status = "ready";
       }
-      task.updatedAt = nowIso();
+      if (!cancelledStarting || (task.status !== "done" && task.status !== "archived")) {
+        task.updatedAt = session.endedAt;
+      }
       emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+      for (const plan of state.plans.values()) {
+        if (!plan.items.some((item) => item.taskId === task.id)) continue;
+        for (const item of plan.items) {
+          item.done = state.tasks.get(item.taskId)?.status === "done";
+        }
+        plan.doneCount = plan.items.filter((item) => item.done).length;
+        emit(EVENTS.planChanged, clone(plan));
+      }
     }
 
-    if (!wasStarting && elapsed > 0) {
+    if (!cancelledStarting) {
       const kind: EvidenceKind =
         outcome.kind === "completed"
           ? "session_completed"
@@ -1470,7 +1622,7 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
       pushEvidence(
         kind,
         session.taskId,
-        Math.max(1, Math.round(elapsed / 60)),
+        Math.min(1440, Math.floor(session.actualSec / 60)),
         outcome.note ?? null,
       );
     }
@@ -1483,6 +1635,8 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
       sessionId: null,
       remainingSec: 0,
       overtimeSec: 0,
+      plannedSec: 0,
+      actualSec: 0,
       state: "finished",
     });
     emitBar();
@@ -1492,16 +1646,15 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
   async session_extend(raw) {
     const session = state.sessions.get(String(raw.id));
     if (!session) return fail("E002", "session");
-    const addMin = Number(raw.addMin) === 10 ? 10 : 5;
+    if (session.state === "finished") return fail("E003", "session already finished");
+    const addMin = Number(raw.addMin);
+    if (addMin !== 5 && addMin !== 10) return fail("E001", "extend must be 5 or 10 minutes");
     session.plannedSec = Math.min(21600, session.plannedSec + addMin * 60);
-    session.state = "running";
+    if (session.state === "starting") session.state = "running";
     session.updatedAt = nowIso();
     const meta = state.sessionMeta.get(session.id) ?? { pausedAccumMs: 0, pausedAt: null };
-    if (meta.pausedAt !== null) {
-      meta.pausedAccumMs += Date.now() - meta.pausedAt;
-      meta.pausedAt = null;
-    }
     state.sessionMeta.set(session.id, meta);
+    emit(EVENTS.sessionTick, tickOf(session, elapsedSec(session, meta)));
     emitBar();
     return clone(session);
   },
@@ -1566,7 +1719,7 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
   async plan_get(raw) {
     const date = String(raw.date ?? localDateString());
     const plan = state.plans.get(date);
-    return plan ? clone(plan) : null;
+    return plan ? clone(refreshPlanDone(plan)) : null;
   },
 
   async plan_set_energy(raw) {
@@ -1582,20 +1735,31 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
 
   async plan_set_items(raw) {
     const date = String(raw.date ?? localDateString());
-    const plan = ensurePlan(date);
+    const plan = state.plans.get(date);
     const items = (raw.items ?? []) as PlanItemInput[];
+    if (!plan || !Array.isArray(items) || items.length > MAX_PLAN_ITEMS || new Set(items.map((item) => item?.taskId)).size !== items.length ||
+      items.some((item) => !validPlanItem(item) || !state.tasks.has(item.taskId))) return fail("E001", "计划条目无效或超过 30 件");
+    const kept = new Set(items.map((item) => item.taskId));
+    for (const item of plan.items) {
+      const task = state.tasks.get(item.taskId);
+      if (!kept.has(item.taskId) && task?.status === "scheduled") {
+        task.status = "ready";
+        task.updatedAt = nowIso();
+        emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
+      }
+    }
     plan.items = items.map((item) => ({
       taskId: item.taskId,
       bucket: item.bucket as Bucket,
-      plannedMin: normalizeEst(item.plannedMin),
+      plannedMin: item.plannedMin,
       movedFrom: null,
-      done: false,
+      done: state.tasks.get(item.taskId)?.status === "done",
     }));
-    plan.doneCount = 0;
+    refreshPlanDone(plan);
     plan.updatedAt = nowIso();
     for (const item of plan.items) {
       const task = state.tasks.get(item.taskId);
-      if (task && (task.status === "ready" || task.status === "captured")) {
+      if (task && task.status === "ready") {
         task.status = "scheduled";
         task.updatedAt = plan.updatedAt;
         emit(EVENTS.taskChanged, { taskId: task.id, status: task.status });
@@ -1979,8 +2143,12 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
     const req = (raw.req ?? {}) as PlanChatRequest;
     const messages = req.messages ?? [];
     const latest = messages[messages.length - 1];
-    if (!latest || latest.role !== "user" || !latest.text.trim()) {
-      return fail("E001", "末条消息必须是 user");
+    const selected = req.context?.selected ?? [];
+    if (!Array.isArray(messages) || !latest || messages[0]?.role !== "user" || latest.role !== "user" ||
+      messages.some((message) => !["user", "assistant"].includes(message.role) || typeof message.text !== "string" || !message.text.trim() || Array.from(message.text.trim()).length > 1000) ||
+      !Array.isArray(selected) || selected.length > MAX_PLAN_ITEMS || new Set(selected.map((item) => item?.taskId)).size !== selected.length ||
+      selected.some((item) => !validPlanItem(item)) || !req.context || !Object.prototype.hasOwnProperty.call(ENERGY_META, req.context.energy)) {
+      return fail("E001", "消息或已选计划条目无效");
     }
     // 顺序与后端一致：危机预检先于同意门。
     if (crisisCheck(latest.text).verdict === "refer") {
@@ -1998,17 +2166,16 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
       return fail("E001", "no profile", "error.llm_not_configured");
     }
 
-    // 服务端候选：最近创建的 ready|scheduled 前 7 条。
-    const candidates: PlanChatCandidate[] = Array.from(state.tasks.values())
-      .filter((task) => task.status === "ready" || task.status === "scheduled")
-      .sort((a, b) => parseTs(b.createdAt) - parseTs(a.createdAt))
-      .slice(0, 7)
-      .map((task) => ({ taskId: task.id, title: task.title, estMin: task.estMin ?? null }));
+    const targetDay = localDateString();
+    const snapshot = planChatSnapshot(selected, targetDay, req.context.energy);
+    if (!snapshot) return fail("E001", "既有或已选任务不存在、状态非法，或合并超过 30 件");
+    const candidates = snapshot.candidates;
 
     await wait(420);
 
     // 跨日归零后 +1
     const today = localDateString();
+    if (today !== targetDay) return fail("E001", "计划日期已改变，请重新发送");
     if (state.planChatDay !== today) {
       state.planChatDay = today;
       state.planChatRounds = 0;
@@ -2025,14 +2192,16 @@ const handlers: Record<IpcCommandName, (args: Args) => Promise<unknown>> = {
       if (invalidDraft) {
         draftErrorKey = "error.plan_draft_invalid";
       } else if (candidates.length > 0) {
-        draft = {
-          items: candidates.slice(0, 2).map((candidate, index) => ({
+        const items = mergeMockPlanDraft(candidates.slice(0, 2).map((candidate, index) => ({
             taskId: candidate.taskId,
             bucket: index === 0 ? ("must" as Bucket) : ("want" as Bucket),
             plannedMin: index === 0 ? 25 : 15,
-          })),
+          })), snapshot);
+        if (items) draft = {
+          items,
           note: "先从最要紧的一件开始，其余留到有余力时。",
         };
+        else draftErrorKey = "error.plan_draft_invalid";
       }
     }
 

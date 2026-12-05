@@ -34,6 +34,7 @@ pub struct EnhanceRequest {
     ///
     /// 拼进标题只会污染规则结果；它本来就该进提示词。
     pub hint: Option<String>,
+    pub authorization_epoch: u64,
 }
 
 /// 增强结果。
@@ -67,6 +68,7 @@ pub struct PlanChatRunRequest {
     pub redacted_fragments: Vec<String>,
     /// 最多尝试次数（固定 2：首次 + 降温重试 1 次）。
     pub max_attempts: u32,
+    pub authorization_epoch: u64,
 }
 
 /// 规划对话的输出。
@@ -106,16 +108,33 @@ pub trait AiRuntime: Send + Sync {
 /// 调用点在「规则结果已经返回给前端之后」。无论成功失败，规则结果都已经在
 /// 前端展示，所以这里不需要也不应该把错误抛给用户。
 pub fn spawn_enhancement(ctx: &crate::AppContext, req: EnhanceRequest) {
+    let authorization = ctx.ai_authorization();
+    let authorization_epoch = authorization.current();
+    if !crate::routes::breakdown::enhancement_allowed(ctx, req.allow_cloud) {
+        return;
+    }
     let Some(runtime) = ctx.ai_now() else {
         return;
     };
     if !runtime.available() {
         return;
     }
+    let mut req = req;
+    req.authorization_epoch = authorization_epoch;
 
     let bus = ctx.bus.clone();
     tokio::spawn(async move {
-        match runtime.enhance(&req).await {
+        let result = if authorization.is_current(authorization_epoch) {
+            runtime.enhance(&req).await
+        } else {
+            Err(AppError::new(adhd_domain::error::ErrorCode::E010))
+        };
+        let result = if authorization.is_current(authorization_epoch) {
+            result
+        } else {
+            Err(AppError::new(adhd_domain::error::ErrorCode::E010))
+        };
+        match result {
             Ok(outcome) => {
                 // chunk 携带**完整的**校验后步骤：前端拿到就能整体替换规则结果，
                 // 不必等到 `done`。只带 nextStep 会把 4–6 步缩成 1 步。
@@ -169,6 +188,7 @@ pub struct ProviderRuntime {
     policy: adhd_intelligence::llm::budget::BudgetPolicy,
     /// 用量落库（可选；测试替身可以没有）。
     usage: Option<Arc<dyn UsageSink>>,
+    authorization: crate::app_context::AiAuthorization,
 }
 
 impl ProviderRuntime {
@@ -181,6 +201,7 @@ impl ProviderRuntime {
             chat_budget: Budget::unmetered(),
             policy: BudgetPolicy::default(),
             usage: None,
+            authorization: crate::app_context::AiAuthorization::default(),
         }
     }
 
@@ -193,12 +214,21 @@ impl ProviderRuntime {
             chat_budget: Budget::unmetered(),
             policy: BudgetPolicy::default(),
             usage: None,
+            authorization: crate::app_context::AiAuthorization::default(),
         }
     }
 
     /// 注入用量落库回调。
     pub fn with_usage_sink(mut self, sink: Arc<dyn UsageSink>) -> Self {
         self.usage = Some(sink);
+        self
+    }
+
+    pub fn with_authorization(
+        mut self,
+        authorization: crate::app_context::AiAuthorization,
+    ) -> Self {
+        self.authorization = authorization;
         self
     }
 
@@ -251,9 +281,9 @@ impl AiRuntime for ProviderRuntime {
         // 否则「限额」只是事后统计，挡不住任何一次调用。
         // 并发超限时这里会排队，而不是直接失败。
         let guard = self.budget.acquire().await?;
-        // 额度已经用掉，立刻落库：崩溃或重启后不能白送这一天的额度。
-        if let Some(sink) = &self.usage {
-            sink.record(&self.budget.day_key());
+        if !self.authorization.is_current(req.authorization_epoch) {
+            guard.refund();
+            return Err(AppError::new(adhd_domain::error::ErrorCode::E010));
         }
 
         // 同意文案承诺「已隐藏链接与号码」——就必须真的在发送前替换掉。
@@ -290,18 +320,52 @@ impl AiRuntime for ProviderRuntime {
 
         // 失败重试一次并降温 0.2；两次都失败才算失败，交给调用方回退规则。
         let mut last_err: Option<AppError> = None;
+        let mut sent = false;
         for attempt in 0..=policy.max_retries.min(1) {
             if attempt > 0 {
                 tokio::time::sleep(policy.backoff(attempt - 1)).await;
                 completion_req = completion_req.cooled_down();
             }
+            if !self.authorization.is_current(req.authorization_epoch) {
+                if sent {
+                    drop(guard);
+                } else {
+                    guard.refund();
+                }
+                return Err(AppError::new(adhd_domain::error::ErrorCode::E010));
+            }
             // 业务总超时：HTTP 客户端超时放宽到 25s，但「增强 8s / L3 12s」的
             // 既有承诺必须由这里兜住，否则弱网下增强会拖到 25 秒。
             let attempt_result = tokio::time::timeout(
                 policy.total_timeout,
-                self.provider.complete(&completion_req),
+                self.authorization.poll_authorized(
+                    req.authorization_epoch,
+                    self.provider.complete(&completion_req),
+                    &mut sent,
+                    || {
+                        if let Some(sink) = &self.usage {
+                            sink.record(&self.budget.day_key());
+                        }
+                    },
+                ),
             )
             .await;
+            let attempt_result = match attempt_result {
+                Ok(Ok(result)) => Ok(result),
+                Ok(Err(err)) => {
+                    if sent {
+                        drop(guard);
+                    } else {
+                        guard.refund();
+                    }
+                    return Err(err);
+                }
+                Err(elapsed) => Err(elapsed),
+            };
+            if !self.authorization.is_current(req.authorization_epoch) {
+                drop(guard);
+                return Err(AppError::new(adhd_domain::error::ErrorCode::E010));
+            }
             match attempt_result {
                 Ok(Ok(completion)) => {
                     match validate::validate_breakdown(&completion.text, req.task_id, &redacted) {
@@ -357,6 +421,10 @@ impl AiRuntime for ProviderRuntime {
         // 不抢 capture 的 40/日 配额，也不写 `ai_usage`：
         // `chat_budget` 只做并发闸门（1），保证两个窗口同时聊天时排队。
         let guard = self.chat_budget.acquire_unmetered().await?;
+        if !self.authorization.is_current(req.authorization_epoch) {
+            drop(guard);
+            return Err(AppError::new(adhd_domain::error::ErrorCode::E010));
+        }
 
         let mut completion_req = CompletionRequest {
             system: req.system.clone(),
@@ -373,17 +441,38 @@ impl AiRuntime for ProviderRuntime {
         };
 
         let mut last_err: Option<AppError> = None;
+        let mut admitted = false;
         for attempt in 0..attempts {
             if attempt > 0 {
                 tokio::time::sleep(policy.backoff(attempt - 1)).await;
                 completion_req = completion_req.cooled_down();
             }
+            if !self.authorization.is_current(req.authorization_epoch) {
+                drop(guard);
+                return Err(AppError::new(adhd_domain::error::ErrorCode::E010));
+            }
             let result = tokio::time::timeout(
                 policy.total_timeout,
-                self.provider
-                    .complete_chat(&completion_req, &req.history),
+                self.authorization.poll_authorized(
+                    req.authorization_epoch,
+                    self.provider.complete_chat(&completion_req, &req.history),
+                    &mut admitted,
+                    || {},
+                ),
             )
             .await;
+            let result = match result {
+                Ok(Ok(result)) => Ok(result),
+                Ok(Err(err)) => {
+                    drop(guard);
+                    return Err(err);
+                }
+                Err(elapsed) => Err(elapsed),
+            };
+            if !self.authorization.is_current(req.authorization_epoch) {
+                drop(guard);
+                return Err(AppError::new(adhd_domain::error::ErrorCode::E010));
+            }
             match result {
                 Ok(Ok(completion)) => match validate::validate_plan_chat(&completion.text, &ctx) {
                     Ok(validated) => {
@@ -472,6 +561,7 @@ mod tests {
             allow_cloud: true,
             tone: adhd_domain::settings::ToneStyle::Gentle,
             hint: None,
+            authorization_epoch: 0,
         }
     }
 
@@ -488,6 +578,7 @@ mod tests {
             allowed_task_ids: allowed,
             redacted_fragments: vec![],
             max_attempts: 2,
+            authorization_epoch: 0,
         }
     }
 
@@ -697,6 +788,19 @@ mod tests {
         }
     }
 
+    fn grant_cloud(ctx: &crate::AppContext) {
+        let now = ctx.clock.now();
+        ctx.db.write_tx(move |tx| {
+            adhd_store::repo::consents::set_in_tx(
+                tx,
+                adhd_domain::settings::ConsentId::CloudLlm,
+                crate::consent_gate::CONSENT_COPY_VERSION,
+                true,
+                now,
+            )
+        }).unwrap();
+    }
+
     #[tokio::test]
     async fn success_emits_chunk_then_done() {
         // 前端订阅了 `breakdown://chunk`；只发 done 会让这条事件永远哑火。
@@ -705,6 +809,7 @@ mod tests {
             .ctx
             .clone()
             .with_ai(Arc::new(FixedRuntime) as Arc<dyn AiRuntime>);
+        grant_cloud(&ctx);
         let mut rx = ctx.bus.subscribe();
         spawn_enhancement(&ctx, req());
 
@@ -819,6 +924,7 @@ mod tests {
             .ctx
             .clone()
             .with_ai(Arc::new(FailingRuntime) as Arc<dyn AiRuntime>);
+        grant_cloud(&ctx);
         let mut rx = ctx.bus.subscribe();
         spawn_enhancement(&ctx, req());
 
@@ -829,5 +935,270 @@ mod tests {
         assert_eq!(event.topic, topic::BREAKDOWN_FAILED);
         assert_eq!(event.payload["fallback"], true, "失败必须提供规则兜底");
         assert_eq!(event.payload["requestId"], "bd_x");
+    }
+
+    struct CountingProvider {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl LlmProvider for CountingProvider {
+        fn name(&self) -> &'static str { "counting" }
+        async fn complete(&self, _req: &CompletionRequest) -> Result<CompletionResponse, ProviderError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(ProviderError::Network)
+        }
+    }
+
+    struct CountingUsage(std::sync::atomic::AtomicUsize);
+
+    impl UsageSink for CountingUsage {
+        fn record(&self, _day: &str) { self.0.fetch_add(1, Ordering::SeqCst); }
+    }
+
+    #[tokio::test]
+    async fn revoked_enhancement_waiting_for_permit_refunds_without_sending() {
+        let authorization = crate::app_context::AiAuthorization::default();
+        let provider = Arc::new(CountingProvider { calls: 0.into() });
+        let usage = Arc::new(CountingUsage(0.into()));
+        let runtime = Arc::new(ProviderRuntime::new(provider.clone())
+            .with_authorization(authorization.clone()).with_usage_sink(usage.clone()));
+        let first = runtime.budget.acquire().await.unwrap();
+        let second = runtime.budget.acquire().await.unwrap();
+        let pending = tokio::spawn({
+            let runtime = runtime.clone();
+            async move { runtime.enhance(&req()).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!pending.is_finished());
+        assert_eq!(runtime.remaining_quota(), 37);
+        authorization.invalidate();
+        drop(first);
+        drop(second);
+        let err = pending.await.unwrap().unwrap_err();
+        assert_eq!(err.code, ErrorCode::E010);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(usage.0.load(Ordering::SeqCst), 0);
+        assert_eq!(runtime.remaining_quota(), 38, "未发出的排队请求必须退款");
+    }
+
+    #[tokio::test]
+    async fn revoked_chat_waiting_for_permit_does_not_send() {
+        let authorization = crate::app_context::AiAuthorization::default();
+        let provider = Arc::new(ScriptedProvider::new(vec![]));
+        let runtime = Arc::new(ProviderRuntime::new(provider.clone())
+            .with_authorization(authorization.clone()));
+        let permit = runtime.chat_budget.acquire_unmetered().await.unwrap();
+        let pending = tokio::spawn({
+            let runtime = runtime.clone();
+            async move { runtime.plan_chat(&chat_req(vec![])).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!pending.is_finished());
+        authorization.invalidate();
+        drop(permit);
+        assert_eq!(pending.await.unwrap().unwrap_err().code, ErrorCode::E010);
+        assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn revoked_enhancement_during_backoff_does_not_retry_or_refund_sent_call() {
+        let authorization = crate::app_context::AiAuthorization::default();
+        let provider = Arc::new(CountingProvider { calls: 0.into() });
+        let runtime = Arc::new(ProviderRuntime::new(provider.clone())
+            .with_authorization(authorization.clone()));
+        let pending = tokio::spawn({
+            let runtime = runtime.clone();
+            async move { runtime.enhance(&req()).await }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+        authorization.invalidate();
+        assert_eq!(pending.await.unwrap().unwrap_err().code, ErrorCode::E010);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.remaining_quota(), 39, "已发出的调用不能退款");
+    }
+
+    #[tokio::test]
+    async fn revoked_chat_during_backoff_does_not_retry() {
+        let authorization = crate::app_context::AiAuthorization::default();
+        let provider = Arc::new(ScriptedProvider::new(vec![Err(ProviderError::Network)]));
+        let runtime = Arc::new(ProviderRuntime::new(provider.clone())
+            .with_authorization(authorization.clone()));
+        let pending = tokio::spawn({
+            let runtime = runtime.clone();
+            async move { runtime.plan_chat(&chat_req(vec![])).await }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 1);
+        authorization.invalidate();
+        assert_eq!(pending.await.unwrap().unwrap_err().code, ErrorCode::E010);
+        assert_eq!(provider.chat_calls.load(Ordering::SeqCst), 1);
+    }
+
+    struct HeldProvider {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Semaphore,
+    }
+
+    #[async_trait]
+    impl LlmProvider for HeldProvider {
+        fn name(&self) -> &'static str { "held" }
+        async fn complete(&self, _req: &CompletionRequest) -> Result<CompletionResponse, ProviderError> {
+            self.entered.notify_one();
+            self.release.acquire().await.unwrap().forget();
+            Ok(CompletionResponse {
+                text: serde_json::json!({"reply": "先做五分钟。", "draft": null}).to_string(),
+                usage: TokenUsage::default(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn revoked_sent_chat_result_is_rejected() {
+        let authorization = crate::app_context::AiAuthorization::default();
+        let provider = Arc::new(HeldProvider {
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Semaphore::new(0),
+        });
+        let runtime = Arc::new(ProviderRuntime::new(provider.clone())
+            .with_authorization(authorization.clone()));
+        let pending = tokio::spawn({
+            let runtime = runtime.clone();
+            async move { runtime.plan_chat(&chat_req(vec![])).await }
+        });
+        provider.entered.notified().await;
+        authorization.invalidate();
+        provider.release.add_permits(1);
+        assert_eq!(pending.await.unwrap().unwrap_err().code, ErrorCode::E010);
+    }
+
+    struct HeldRuntime {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Semaphore,
+    }
+
+    #[async_trait]
+    impl AiRuntime for HeldRuntime {
+        fn available(&self) -> bool { true }
+        async fn enhance(&self, req: &EnhanceRequest) -> Result<EnhanceOutcome, AppError> {
+            self.entered.notify_one();
+            self.release.acquire().await.unwrap().forget();
+            FixedRuntime.enhance(req).await
+        }
+    }
+
+    #[tokio::test]
+    async fn revoked_sent_enhancement_does_not_publish_success() {
+        let f = crate::test_support::fixture();
+        let runtime = Arc::new(HeldRuntime {
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Semaphore::new(0),
+        });
+        let ctx = f.ctx.clone().with_ai(runtime.clone());
+        grant_cloud(&ctx);
+        let mut rx = ctx.bus.subscribe();
+        spawn_enhancement(&ctx, req());
+        runtime.entered.notified().await;
+        ctx.invalidate_ai_requests();
+        runtime.release.add_permits(1);
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
+        assert_eq!(event.topic, topic::BREAKDOWN_FAILED);
+        assert_eq!(event.payload["code"], "E010");
+        assert!(rx.try_recv().is_err(), "失效结果不能发布 chunk/done");
+    }
+
+    #[tokio::test]
+    async fn future_created_before_withdrawal_cannot_be_admitted() {
+        let authorization = crate::app_context::AiAuthorization::default();
+        let provider = CountingProvider { calls: 0.into() };
+        let completion = CompletionRequest {
+            system: String::new(), user: String::new(), json_mode: true,
+            temperature_percent: 40, max_tokens: 100,
+        };
+        let future = provider.complete(&completion);
+        authorization.invalidate();
+        let mut admitted = false;
+        let mut usage = 0;
+        let err = authorization.poll_authorized(0, future, &mut admitted, || usage += 1)
+            .await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::E010);
+        assert!(!admitted);
+        assert_eq!(usage, 0);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn withdrawal_prevents_provider_subsequent_polls() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        let authorization = crate::app_context::AiAuthorization::default();
+        let polls = std::sync::atomic::AtomicUsize::new(0);
+        let provider = std::future::poll_fn(|_cx| {
+            polls.fetch_add(1, Ordering::SeqCst);
+            Poll::<()>::Pending
+        });
+        let mut admitted = false;
+        let mut usage = 0;
+        let mut future = std::pin::pin!(authorization.poll_authorized(
+            0, provider, &mut admitted, || usage += 1,
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(future.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        authorization.invalidate();
+        let Poll::Ready(Err(err)) = future.as_mut().poll(&mut cx) else {
+            panic!("撤回后不能继续轮询 provider");
+        };
+        assert_eq!(err.code, ErrorCode::E010);
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+    }
+
+    struct BlockingUsage {
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl UsageSink for BlockingUsage {
+        fn record(&self, _day: &str) {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.entered.send(()).unwrap();
+            self.release.lock().unwrap()
+                .recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn withdrawal_completes_while_admitted_usage_record_is_blocked() {
+        let authorization = crate::app_context::AiAuthorization::default();
+        let provider = Arc::new(HeldProvider {
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Semaphore::new(0),
+        });
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let usage = Arc::new(BlockingUsage {
+            entered: entered_tx, release: std::sync::Mutex::new(release_rx), calls: 0.into(),
+        });
+        let runtime = Arc::new(ProviderRuntime::new(provider.clone())
+            .with_authorization(authorization.clone()).with_usage_sink(usage.clone()));
+        let pending = tokio::spawn({
+            let runtime = runtime.clone();
+            async move { runtime.enhance(&req()).await }
+        });
+        tokio::task::spawn_blocking(move || entered_rx.recv_timeout(std::time::Duration::from_secs(2)))
+            .await.unwrap().unwrap();
+        // sink 只有真正 first poll 之后才调用，provider 已准入且当前等待。
+        provider.entered.notified().await;
+        let withdraw = tokio::task::spawn_blocking(move || authorization.invalidate());
+        let result = tokio::time::timeout(std::time::Duration::from_secs(1), withdraw).await;
+        release_tx.send(()).unwrap();
+        provider.release.add_permits(1);
+        assert_eq!(result.expect("同步落库不得持准入锁阻塞撤回").unwrap(), 1);
+        assert_eq!(pending.await.unwrap().unwrap_err().code, ErrorCode::E010);
+        assert_eq!(usage.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.remaining_quota(), 39, "合法首poll已准入不退款");
     }
 }

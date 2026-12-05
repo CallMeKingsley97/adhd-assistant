@@ -1,0 +1,2 @@
+# Audit patch snapshots need space-prefixed context lines, including blank lines.
+artifacts/**/*.patch -whitespace

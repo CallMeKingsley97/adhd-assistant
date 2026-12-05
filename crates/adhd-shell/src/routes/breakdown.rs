@@ -86,6 +86,7 @@ pub async fn begin(
                 allow_cloud: opts.allow_cloud,
                 tone: ctx.settings_now().tone,
                 hint: None,
+                authorization_epoch: ctx.ai_authorization_epoch(),
             },
         );
     }
@@ -155,6 +156,7 @@ pub async fn regenerate(
                 allow_cloud: true,
                 tone: ctx.settings_now().tone,
                 hint: user_hint,
+                authorization_epoch: ctx.ai_authorization_epoch(),
             },
         );
     }
