@@ -82,39 +82,71 @@ export function LedgerView() {
         </Card>
       ) : null}
 
-      {days.map((day) => {
-        const dayEvents = events
-          .filter((event) => localDateString(new Date(event.at)) === day)
-          .slice(0, 3);
-        return (
-          <Card key={day} className="overflow-hidden p-0">
-            <div className="flex items-baseline justify-between">
-              <div className="flex w-full items-baseline gap-2 border-b border-line bg-bg-rail px-4 py-2.5">
-                <p className="t-body-strong text-ink">{formatDayLabel(day)}</p>
-                <span className="t-micro text-ink-3">{weekdayLabel(parseLocalDate(day))}</span>
-                <span className="num ml-auto t-micro text-ink-3">{dayEvents.length} 条</span>
-              </div>
+      <div className="relative space-y-3.5 pl-5 before:absolute before:bottom-4 before:left-[7px] before:top-4 before:w-px before:bg-line">
+        {days.map((day) => {
+          const isToday = day === today;
+          const dayEvents = events
+            .filter((event) => localDateString(new Date(event.at)) === day)
+            .slice(0, 3);
+          return (
+            <div key={day} className="relative">
+              <span
+                aria-hidden
+                className={
+                  isToday
+                    ? "absolute -left-5 top-4 h-3.5 w-3.5 rounded-full border-2 border-action bg-surface shadow-[0_0_0_3px_var(--action-soft)]"
+                    : dayEvents.length > 0
+                      ? "absolute -left-[17px] top-4 h-2.5 w-2.5 rounded-full border border-border-strong bg-surface"
+                      : "absolute -left-[16px] top-3.5 h-2 w-2 rounded-full bg-border-strong/60"
+                }
+              />
+              <Card
+                className={
+                  isToday
+                    ? "overflow-hidden border-action/25 p-0"
+                    : dayEvents.length > 0
+                      ? "overflow-hidden p-0"
+                      : "overflow-hidden bg-surface/70 p-0 shadow-none"
+                }
+              >
+                <div className="flex items-baseline justify-between">
+                  <div
+                    className={
+                      isToday
+                        ? "flex w-full items-baseline gap-2 border-b border-action/15 bg-action-soft/60 px-4 py-2.5"
+                        : "flex w-full items-baseline gap-2 border-b border-line/80 bg-bg-rail/70 px-4 py-2"
+                    }
+                  >
+                    <p className="t-body-strong text-ink">{formatDayLabel(day)}</p>
+                    <span className="t-micro text-ink-3">{weekdayLabel(parseLocalDate(day))}</span>
+                    {isToday ? (
+                      <span className="rounded-pill bg-action/12 px-2 py-0.5 t-micro text-action">今天</span>
+                    ) : null}
+                    <span className="num ml-auto t-micro text-ink-3">{dayEvents.length} 条</span>
+                  </div>
+                </div>
+                <div className="px-4 py-1">
+                  {dayEvents.length > 0 ? (
+                    dayEvents.map((event) => (
+                      <EvidenceCard
+                        key={event.id}
+                        event={event}
+                        taskTitle={taskTitleOf(event.taskId)}
+                        taskStatus={taskStatusOf(event.taskId)}
+                        variant="row"
+                      />
+                    ))
+                  ) : (
+                    <p className="t-caption py-2 text-ink-3">
+                      {isToday ? EMPTY_DAY_COPY : "这天没有记录。"}
+                    </p>
+                  )}
+                </div>
+              </Card>
             </div>
-            <div className="px-4 py-1">
-              {dayEvents.length > 0 ? (
-                dayEvents.map((event) => (
-                  <EvidenceCard
-                    key={event.id}
-                    event={event}
-                    taskTitle={taskTitleOf(event.taskId)}
-                    taskStatus={taskStatusOf(event.taskId)}
-                    variant="row"
-                  />
-                ))
-              ) : (
-                <p className="t-caption py-2 text-ink-3">
-                  {day === today ? EMPTY_DAY_COPY : "这天没有记录。"}
-                </p>
-              )}
-            </div>
-          </Card>
-        );
-      })}
+          );
+        })}
+      </div>
 
       {review ? <DayReviewCard review={review} /> : null}
     </div>

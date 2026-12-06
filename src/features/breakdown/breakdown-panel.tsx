@@ -303,9 +303,12 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
       </div>
 
       {loading && steps.length === 0 ? (
-        <div className="space-y-2" aria-label="正在生成步骤" role="status">
+        <div className="space-y-2.5" aria-label="正在生成步骤" role="status">
           {[0, 1, 2].map((row) => (
-            <div key={row} className="h-14 rounded-control bg-sunken" />
+            <div
+              key={row}
+              className="h-[5.25rem] animate-pulse rounded-card border border-line/60 bg-sunken/70"
+            />
           ))}
         </div>
       ) : (
@@ -316,39 +319,40 @@ export function BreakdownPanel({ task, onClose, onApplied, embedded = false }: B
         <p className="t-caption text-ink-3">正在把细节补全…已出现的步骤可以先改。</p>
       ) : null}
 
-      <div className="rounded-control border border-line bg-sunken px-3 py-2">
-        <p className="t-caption text-ink-2">
-          {regenUsed >= 3
-            ? "已经到第 3 次，先用这一组，也可以直接改。"
-            : `重新生成还剩 ${3 - regenUsed} 次。改到够用就好。`}
-        </p>
-      </div>
-
       {error ? (
-        <p role="alert" className="t-caption text-ink">
+        <p role="alert" className="rounded-control border border-action/25 bg-action-soft/60 px-3 py-2 t-caption text-ink">
           {error}
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button variant="ghost" onClick={onClose} disabled={saving}>
-          取消
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={loading || saving || regenUsed >= 3}
-          onClick={() => void regenerate()}
-        >
-          <RefreshCw size={15} aria-hidden />
-          重新生成
-        </Button>
-        <Button
-          variant="primary"
-          disabled={loading || saving || steps.length === 0}
-          onClick={() => void apply()}
-        >
-          就用这组
-        </Button>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line/70 pt-3.5">
+        <p className="t-micro text-ink-3">
+          {regenUsed >= 3
+            ? "已经到第 3 次，先用这一组，也可以直接改。"
+            : `重新生成还剩 ${3 - regenUsed} 次 · 改到够用就好`}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>
+            取消
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={loading || saving || regenUsed >= 3}
+            onClick={() => void regenerate()}
+          >
+            <RefreshCw size={14} aria-hidden />
+            重新生成
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={loading || saving || steps.length === 0}
+            onClick={() => void apply()}
+          >
+            就用这组
+          </Button>
+        </div>
       </div>
     </div>
   );

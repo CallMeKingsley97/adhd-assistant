@@ -46,10 +46,10 @@ export function DialogContent({
         ) : null}
         <div className="mt-4">{children}</div>
         {hideClose ? null : (
-          <div className="absolute right-3 top-3">
+          <div className="absolute right-4 top-4">
             <DialogPrimitive.Close asChild>
               <IconButton label="关闭">
-                <X size={18} aria-hidden />
+                <X size={17} aria-hidden />
               </IconButton>
             </DialogPrimitive.Close>
           </div>

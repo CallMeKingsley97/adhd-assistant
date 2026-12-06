@@ -14,13 +14,13 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    "bg-action text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_1px_2px_#261a2a1f] hover:bg-action-hover",
+    "bg-action text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.24),0_2px_6px_-1px_#261a2a26] hover:bg-action-hover hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.28),0_4px_10px_-2px_#261a2a30]",
   secondary:
-    "border border-line-strong bg-surface text-ink shadow-[inset_0_1px_0_var(--highlight-top),0_1px_2px_#261a2a0a] hover:bg-sunken",
+    "border border-line-strong/80 bg-surface text-ink shadow-[inset_0_1px_0_var(--highlight-top),0_1px_2px_#261a2a0a] hover:border-line-strong hover:bg-sunken/80",
   ghost: "text-ink-2 hover:bg-sunken/80 hover:text-ink",
-  ink: "bg-ink text-canvas shadow-[inset_0_1px_0_rgb(255_255_255/0.14)] hover:bg-ink-2",
+  ink: "bg-ink text-canvas shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_2px_6px_#261a2a1c] hover:bg-ink-2",
   spotlight:
-    "bg-spotlight-accent text-spotlight-deep shadow-[inset_0_1px_0_rgb(255_255_255/0.4),0_2px_8px_#00000024] hover:bg-spotlight-hover",
+    "bg-spotlight-accent text-spotlight-deep font-semibold shadow-[inset_0_1px_0_rgb(255_255_255/0.5),0_4px_14px_rgba(0,0,0,0.28)] hover:bg-spotlight-hover hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.58),0_6px_18px_rgba(0,0,0,0.34)]",
 };
 
 const SIZES: Record<ButtonSize, string> = {

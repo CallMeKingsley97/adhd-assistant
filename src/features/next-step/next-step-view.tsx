@@ -112,6 +112,7 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
         >
           <div className="flex items-center justify-between gap-2">
             <span className="spotlight-label eyebrow">
+              <span className="h-1.5 w-1.5 rounded-full bg-spotlight-accent shadow-[0_0_8px_var(--spotlight-accent)]" aria-hidden />
               <Sparkles size={14} aria-hidden />
               下一步 · 只看眼前
             </span>
@@ -124,11 +125,15 @@ export function NextStepView({ onOpenBreakdown, onOpenBlocker }: NextStepViewPro
             <div className="spotlight-step">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="eyebrow spotlight-muted">先从这里开始</p>
-                <span className="num t-micro spotlight-label">约 {nextStep.estMin} 分钟</span>
+                <span className="num rounded-pill border border-spotlight-accent/25 bg-white/8 px-2.5 py-0.5 t-micro spotlight-label">
+                  约 {nextStep.estMin} 分钟
+                </span>
               </div>
-              <p className="t-h2 mt-2 text-spotlight-ink">{nextStep.action}</p>
+              <p className="t-h2 mt-2.5 text-spotlight-ink">{nextStep.action}</p>
               {nextStep.doneWhen ? (
-                <p className="t-caption mt-2 spotlight-muted">到这里就可以：{nextStep.doneWhen}</p>
+                <p className="t-caption mt-2.5 border-t border-white/10 pt-2 spotlight-muted">
+                  到这里就可以：{nextStep.doneWhen}
+                </p>
               ) : null}
             </div>
           ) : (
@@ -212,20 +217,27 @@ function CapturedTaskShelf({
   }
 
   return (
-    <section className="rounded-card border border-line bg-surface p-4" aria-label="暂存的事情">
-      <div className="flex items-center gap-2">
-        <Archive size={15} aria-hidden className="text-ink-2" />
-        <h3 className="t-body-strong text-ink">先收着的事情</h3>
-        <span className="num t-micro text-ink-3">{tasks.length} 件</span>
+    <section className="card-surface rounded-card border border-line bg-surface p-4.5" aria-label="暂存的事情">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Archive size={15} aria-hidden className="text-ink-2" />
+          <h3 className="t-body-strong text-ink">先收着的事情</h3>
+        </div>
+        <span className="num rounded-pill bg-sunken px-2 py-0.5 t-micro text-ink-2">{tasks.length} 件</span>
       </div>
       <p className="t-micro mt-1 text-ink-3">它们还在这里，等你准备好再拿出来。</p>
-      <div className="mt-3 divide-y divide-line/70">
+      <div className="mt-3 divide-y divide-line/60">
         {tasks.slice(0, 6).map((task) => (
-          <div key={task.id} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
+          <div
+            key={task.id}
+            className="-mx-2 flex items-center gap-3 rounded-control px-2 py-2 transition-colors hover:bg-sunken/50 first:pt-2 last:pb-2"
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-border-strong/70" aria-hidden />
             <p className="min-w-0 flex-1 truncate t-caption text-ink">{task.title}</p>
             <Button
-              variant="ghost"
+              variant="secondary"
               size="sm"
+              className="h-8 px-3"
               disabled={busyId !== null}
               onClick={() => void restore(task)}
             >

@@ -31,9 +31,11 @@
   --spotlight-muted: #dcc9d5;
   --spotlight-accent: #f2bda1;
   --spotlight-hover: #ffd7bf;
-  --spotlight-step: #211b28a8;
-  --spotlight-orbit: #f2bda13f;
-  --spotlight-orbit-soft: #f2bda120;
+  --spotlight-step: #211b289e;
+  --spotlight-step-line: rgba(242, 189, 161, 0.24);
+  --spotlight-orbit: #f2bda148;
+  --spotlight-orbit-soft: #f2bda11f;
+  --canvas-glow: rgba(217, 138, 108, 0.08);
   --overlay-dim: #2017208c;
 
   /* 主按钮文字在亮色为白，在暗色覆写为深色画布。 */
@@ -81,12 +83,12 @@
   --radius-pill: 999px;
 
   /* ---- 高光与分层阴影（Apple 层次深度） ---- */
-  --highlight-top: rgb(255 255 255 / 0.72);
-  --highlight-spotlight: rgb(255 245 235 / 0.14);
-  --shadow-card: 0 1px 2px #261a2a0a, 0 4px 12px #261a2a08;
-  --shadow-card-hover: 0 2px 6px #261a2a0e, 0 10px 24px #261a2a12;
-  --shadow-spotlight: 0 14px 36px -6px #261a2a38, 0 4px 12px #261a2a1a;
-  --shadow-elevation-float: 0 20px 54px -8px #261a2a30, 0 4px 14px #261a2a14;
+  --highlight-top: rgb(255 255 255 / 0.8);
+  --highlight-spotlight: rgb(255 245 235 / 0.18);
+  --shadow-card: 0 1px 2px #261a2a08, 0 4px 14px -2px #261a2a0a;
+  --shadow-card-hover: 0 4px 10px -2px #261a2a0f, 0 12px 28px -4px #261a2a14;
+  --shadow-spotlight: 0 18px 44px -8px #261a2a42, 0 4px 14px #261a2a1e;
+  --shadow-elevation-float: 0 22px 58px -8px #261a2a34, 0 4px 16px #261a2a16;
 
   /* ---- 层级 ---- */
   --z-base: 0;
@@ -130,7 +132,9 @@
   --focus-ring: #f2bda1;
   --spotlight: #3b2b3f;
   --spotlight-line: #a48da1;
-  --spotlight-step: #1e172699;
+  --spotlight-step: #1e1726a6;
+  --spotlight-step-line: rgba(242, 189, 161, 0.26);
+  --canvas-glow: rgba(242, 189, 161, 0.06);
   --overlay-dim: #100b15b3;
   --action-fg: var(--bg-canvas);
   --highlight-top: rgba(255, 255, 255, 0.09);
@@ -148,7 +152,9 @@
   --border: var(--border-strong);
   --spotlight-muted: var(--spotlight-ink);
   --spotlight-line: #b09bab;
-  --spotlight-step: #151018d9;
+  --spotlight-step: #151018eb;
+  --spotlight-step-line: #b09bab;
+  --canvas-glow: transparent;
 }
 
 /* 色弱：状态从不只靠色相表达（组件同时给出文字/图标），并加强边界可见度。 */

@@ -44,17 +44,19 @@ export function DayReviewCard({ review }: { review: DayReview }) {
     : null;
 
   return (
-    <Card className="p-0 overflow-hidden">
-      <div className="border-b border-line bg-action-soft px-5 py-4">
+    <Card className="overflow-hidden border-action/20 p-0">
+      <div className="border-b border-action/15 bg-action-soft/75 px-5 py-4.5">
         <div className="flex items-center gap-2">
-          <Heart size={18} aria-hidden className="text-ink-2" />
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-surface text-action shadow-sm">
+            <Heart size={15} aria-hidden />
+          </span>
           <h2 className="editorial-title text-ink">回看今天</h2>
         </div>
 
-      {review.lowEnergy ? (
-        <p className="t-body mt-3 text-ink">{LOW_ENERGY_ENOUGH_COPY}</p>
-      ) : (
-        <p className="t-caption mt-2 text-ink-3">只记录发生了什么，不比较多少。</p>
+        {review.lowEnergy ? (
+          <p className="t-body mt-3 text-ink">{LOW_ENERGY_ENOUGH_COPY}</p>
+        ) : (
+          <p className="t-caption mt-2 text-ink-2">只记录发生了什么，不比较多少。</p>
         )}
       </div>
 

@@ -72,7 +72,7 @@ jobs:
           tagName: v__VERSION__
           releaseName: "ADHD Focus Rescue v__VERSION__"
           releaseBody: |
-            This release fixes 24 issues across privacy, AI authorization, focus timing, evidence exports, task and plan consistency, and mock contracts. It also adds a macOS title bar that follows the app theme.
+            This release fixes 24 issues across privacy, AI authorization, focus timing, evidence exports, task and plan consistency, and mock contracts. It also adds a macOS title bar that follows the app theme and a refined Apple-style UI pass across focus, plan, ledger, and breakdown views.
 
             **Highlights**
             - Block sensitive persistence with temporary keys, safely handle Unicode crisis checks and identifier redaction, and invalidate queued AI work after consent withdrawal or data deletion.

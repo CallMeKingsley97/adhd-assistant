@@ -187,13 +187,15 @@ export function MainShell({
           <span className="workspace-titlebar-label">工作区</span>
           <span className="workspace-titlebar-divider" aria-hidden>/</span>
           <span>{TABS.find((item) => item.value === tab)?.label}</span>
-          <span className="workspace-titlebar-note" aria-hidden>一步就好</span>
+          <span className="workspace-titlebar-note" aria-hidden>
+            {session ? "专注进行中" : "一步就好"}
+          </span>
         </div>
       </header>
       <aside className="workspace-rail" aria-label="工作区侧边栏">
         <div className="flex items-center gap-2.5 px-1">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-spotlight text-spotlight-accent shadow-[inset_0_1px_0_var(--highlight-spotlight),0_2px_8px_#261a2a24]">
-            <Sparkles size={18} aria-hidden />
+          <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-[var(--spotlight-line)]/60 bg-[linear-gradient(145deg,var(--spotlight),var(--spotlight-deep))] text-spotlight-accent shadow-[inset_0_1px_0_var(--highlight-spotlight),0_3px_10px_#261a2a29]">
+            <Sparkles size={17} aria-hidden />
           </span>
           <div className="workspace-brand-copy min-w-0">
             <p className="t-body-strong leading-5 text-ink">ADHD 卡点救援</p>
@@ -218,8 +220,10 @@ export function MainShell({
                     layoutId="workspace-nav-pill"
                     transition={SPRING_SNAPPY}
                     aria-hidden
-                    className="absolute inset-0 -z-10 rounded-control border border-line bg-surface shadow-[inset_0_1px_0_var(--highlight-top),0_1px_4px_#261a2a0f]"
-                  />
+                    className="absolute inset-0 -z-10 rounded-control border border-line bg-surface shadow-[inset_0_1px_0_var(--highlight-top),0_2px_6px_#261a2a0e]"
+                  >
+                    <span className="absolute left-1.5 top-1/2 h-3.5 w-0.5 -translate-y-1/2 rounded-pill bg-action" />
+                  </motion.span>
                 ) : null}
                 <Icon size={17} aria-hidden />
                 {item.label}
@@ -229,11 +233,30 @@ export function MainShell({
         </nav>
 
         <div className="workspace-rail-footer">
-          <div className="card-surface rounded-card border border-line bg-surface p-3">
-            <div className="section-kicker eyebrow"><Leaf size={13} aria-hidden /> 今日节奏</div>
+          <div className="card-surface rounded-card border border-line bg-surface p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="section-kicker eyebrow"><Leaf size={13} aria-hidden /> 今日节奏</span>
+              {plan ? (
+                <span className="flex items-center gap-0.5" aria-hidden>
+                  {(["e1", "e2", "e3", "e4", "e5"] as const).map((lvl, idx) => {
+                    const currentIdx = (["e1", "e2", "e3", "e4", "e5"] as const).indexOf(plan.energy);
+                    return (
+                      <span
+                        key={lvl}
+                        className={
+                          idx <= currentIdx
+                            ? "h-1.5 w-1.5 rounded-full bg-action"
+                            : "h-1.5 w-1.5 rounded-full bg-border"
+                        }
+                      />
+                    );
+                  })}
+                </span>
+              ) : null}
+            </div>
             {plan ? (
               <p className="t-caption mt-2 text-ink-2">
-                {ENERGY_META[plan.energy].label} · {plan.items.length} 件安排
+                {ENERGY_META[plan.energy].label} · <span className="num">{plan.items.length}</span> 件安排
               </p>
             ) : (
               <p className="t-caption mt-2 text-ink-2">不必安排满，留一点余地。</p>
@@ -306,13 +329,20 @@ export function MainShell({
                       <NextStepView onOpenBreakdown={openBreakdown} onOpenBlocker={openBlocker} />
                     )}
                   </section>
-                  <aside className="space-y-3" aria-label="今日提示">
-                    <div className="card-surface rounded-card border border-line bg-surface p-4">
-                      <div className="section-kicker eyebrow">
-                        <Clock3 size={13} aria-hidden />
-                        给今天一点余地
+                  <aside className="space-y-3.5" aria-label="今日提示">
+                    <div className="card-surface rounded-card border border-line bg-surface p-4.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="section-kicker eyebrow">
+                          <Clock3 size={13} aria-hidden />
+                          给今天一点余地
+                        </div>
+                        {plan ? (
+                          <span className="num rounded-pill bg-sunken px-2 py-0.5 t-micro text-ink-2">
+                            {plan.capacityMin} 分钟
+                          </span>
+                        ) : null}
                       </div>
-                      <p className="t-caption mt-2 text-ink-2">
+                      <p className="t-caption mt-2.5 text-ink-2">
                         {plan
                           ? `已为今天留出 ${plan.capacityMin} 分钟的空间。做完一小步，也可以停下来。`
                           : "还没有计划也没关系。今天可以从眼前的一小步开始。"}
@@ -321,23 +351,23 @@ export function MainShell({
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="mt-3 px-0"
+                          className="mt-3 -ml-2"
                           onClick={() => selectTab("plan")}
                         >
                           看看今天的安排
                         </Button>
                       ) : null}
                     </div>
-                    <div className="card-surface rounded-card border border-line bg-action-soft p-4">
+                    <div className="card-surface rounded-card border border-action/15 bg-action-soft/75 p-4.5">
                       <div className="section-kicker eyebrow">
                         <Check size={13} aria-hidden />
                         轻轻记下就好
                       </div>
-                      <p className="t-caption mt-2 text-ink-2">做了多少不重要，记下发生过的一件小事，也是一种进展。</p>
+                      <p className="t-caption mt-2.5 text-ink-2">做了多少不重要，记下发生过的一件小事，也是一种进展。</p>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="mt-3 px-0"
+                        className="mt-3 -ml-2"
                         onClick={() => selectTab("ledger")}
                       >
                         <BookOpen size={14} aria-hidden />

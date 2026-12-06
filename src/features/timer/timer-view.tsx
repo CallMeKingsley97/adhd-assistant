@@ -103,37 +103,50 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
         {step ? <p className="t-caption mt-1 text-ink-2">{step.action}</p> : null}
       </div>
 
-      <div className="relative">
-        <RingTimer
-          remainingSec={isOvertime ? 0 : remaining}
-          plannedSec={session.plannedSec}
-          state={state}
-          size={236}
-          strokeWidth={10}
-        />
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          {state === "starting" ? (
-            <>
-              <span className="t-timer text-ink">{Math.max(1, countdown)}</span>
-              <span className="t-caption mt-1 text-ink-2">准备开始</span>
-            </>
-          ) : (
-            <>
-              <span
-                className={cn("t-timer", isOvertime ? "text-overtime" : "text-ink")}
-                aria-hidden
-              >
-                {display}
-              </span>
-              <span className="t-caption mt-1 text-ink-2">
-                {state === "paused" ? "已暂停" : isOvertime ? "已超时" : "还剩"}
-              </span>
-            </>
-          )}
+      <div className="relative rounded-full border border-line/70 bg-canvas/55 p-3 shadow-[inset_0_2px_6px_#261a2a0a,0_1px_0_var(--highlight-top)]">
+        <div className="relative">
+          <RingTimer
+            remainingSec={isOvertime ? 0 : remaining}
+            plannedSec={session.plannedSec}
+            state={state}
+            size={240}
+            strokeWidth={10}
+          />
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            {state === "starting" ? (
+              <>
+                <span className="t-timer text-ink">{Math.max(1, countdown)}</span>
+                <span className="t-caption mt-1 text-ink-2">准备开始</span>
+              </>
+            ) : (
+              <>
+                <span
+                  className={cn("t-timer", isOvertime ? "text-overtime" : "text-ink")}
+                  aria-hidden
+                >
+                  {display}
+                </span>
+                <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-pill border border-line/80 bg-surface/90 px-2.5 py-0.5 t-micro text-ink-2">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      state === "running"
+                        ? "animate-pulse bg-time"
+                        : isOvertime
+                          ? "bg-overtime"
+                          : "bg-ink-3",
+                    )}
+                    aria-hidden
+                  />
+                  {state === "paused" ? "已暂停" : isOvertime ? "已超时" : "专注中"}
+                </span>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="min-h-6 text-center">
+      <div className="min-h-7 text-center">
         {state === "starting" ? (
           <p className="t-caption text-ink-3">3 秒内可以取消，不会记录。</p>
         ) : state === "paused" ? (
@@ -141,7 +154,7 @@ export function TimerView({ onOpenBlocker }: TimerViewProps) {
         ) : isOvertime ? (
           <p className="t-caption text-overtime">时间到了，停下来也可以。</p>
         ) : end ? (
-          <p className="num t-caption text-ink-2">
+          <p className="num inline-flex items-center gap-1.5 rounded-pill border border-line bg-canvas/70 px-3 py-1 t-caption text-ink-2">
             预计 {end.time} 结束{end.crossesDay ? "（次日）" : ""}
           </p>
         ) : null}

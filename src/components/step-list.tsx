@@ -1,10 +1,10 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Clock3, Plus, Trash2 } from "lucide-react";
 
 import { EST_MIN_TIERS } from "../lib/domain";
 import type { Step } from "../lib/ipc";
 import { cn } from "./ui/cn";
 import { IconButton } from "./ui/icon-button";
-import { Select, TextInput } from "./ui/input";
+import { Select } from "./ui/input";
 
 export interface StepListProps {
   steps: Step[];
@@ -65,8 +65,8 @@ export function StepList({ steps, onChange, disabled = false, className }: StepL
   }
 
   return (
-    <div className={cn("space-y-2", className)}>
-      <ol className="space-y-2">
+    <div className={cn("space-y-2.5", className)}>
+      <ol className="space-y-2.5">
         {steps.map((step, index) => {
           const tiers = EST_MIN_TIERS.includes(step.estMin as (typeof EST_MIN_TIERS)[number])
             ? EST_MIN_TIERS
@@ -74,64 +74,85 @@ export function StepList({ steps, onChange, disabled = false, className }: StepL
           return (
             <li
               key={step.id || `step-${index}`}
-              className="rounded-control border border-line bg-surface p-2.5"
+              className="card-surface group rounded-card border border-line/85 bg-surface/85 p-3 transition-[border-color,box-shadow] focus-within:border-action/40"
             >
               <div className="flex items-center gap-2">
-                <span className="num flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sunken t-micro text-ink-2">
+                <span className="num flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-action-soft t-micro font-semibold text-action">
                   {index + 1}
                 </span>
-                <TextInput
-                  className="h-9"
+                <input
+                  type="text"
+                  className={cn(
+                    "h-9 min-w-0 flex-1 rounded-control bg-transparent px-2.5 t-body-strong text-ink placeholder:font-normal placeholder:text-ink-3",
+                    "transition-colors hover:bg-sunken/55 focus:bg-sunken/75",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+                    "disabled:opacity-50",
+                  )}
                   value={step.action}
                   disabled={disabled}
                   aria-label={`第 ${index + 1} 步做什么`}
                   placeholder="这一步做什么"
                   onChange={(event) => update(index, { action: event.target.value })}
                 />
-                <IconButton
-                  label="上移这一步"
-                  disabled={disabled || index === 0}
-                  onClick={() => move(index, -1)}
-                >
-                  <ArrowUp size={16} aria-hidden />
-                </IconButton>
-                <IconButton
-                  label="下移这一步"
-                  disabled={disabled || index === steps.length - 1}
-                  onClick={() => move(index, 1)}
-                >
-                  <ArrowDown size={16} aria-hidden />
-                </IconButton>
-                <IconButton
-                  label="删除这一步"
-                  disabled={disabled || steps.length <= 1}
-                  onClick={() => remove(index)}
-                >
-                  <Trash2 size={16} aria-hidden />
-                </IconButton>
+                <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100">
+                  <IconButton
+                    label="上移这一步"
+                    disabled={disabled || index === 0}
+                    onClick={() => move(index, -1)}
+                    className="h-8 w-8 text-ink-3 hover:text-ink"
+                  >
+                    <ArrowUp size={15} aria-hidden />
+                  </IconButton>
+                  <IconButton
+                    label="下移这一步"
+                    disabled={disabled || index === steps.length - 1}
+                    onClick={() => move(index, 1)}
+                    className="h-8 w-8 text-ink-3 hover:text-ink"
+                  >
+                    <ArrowDown size={15} aria-hidden />
+                  </IconButton>
+                  <IconButton
+                    label="删除这一步"
+                    disabled={disabled || steps.length <= 1}
+                    onClick={() => remove(index)}
+                    className="h-8 w-8 text-ink-3 hover:text-action"
+                  >
+                    <Trash2 size={15} aria-hidden />
+                  </IconButton>
+                </div>
               </div>
-              <div className="mt-1.5 flex items-center gap-2 pl-8">
-                <TextInput
-                  className="h-9 flex-1 t-caption"
+              <div className="mt-2 flex items-center gap-2 border-t border-line/50 pt-2 pl-8">
+                <Check size={13} aria-hidden className="shrink-0 text-ink-3" />
+                <input
+                  type="text"
+                  className={cn(
+                    "h-8 min-w-0 flex-1 rounded-control bg-transparent px-2 t-caption text-ink-2 placeholder:text-ink-3",
+                    "transition-colors hover:bg-sunken/55 focus:bg-sunken/75 focus:text-ink",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
+                    "disabled:opacity-50",
+                  )}
                   value={step.doneWhen ?? ""}
                   disabled={disabled}
                   aria-label={`第 ${index + 1} 步完成标志`}
                   placeholder="做到这里就够了（可选）"
                   onChange={(event) => update(index, { doneWhen: event.target.value })}
                 />
-                <Select
-                  className="w-28"
-                  value={String(step.estMin)}
-                  disabled={disabled}
-                  aria-label={`第 ${index + 1} 步预计分钟`}
-                  onChange={(event) => update(index, { estMin: Number(event.target.value) })}
-                >
-                  {tiers.map((tier) => (
-                    <option key={tier} value={tier}>
-                      {tier} 分钟
-                    </option>
-                  ))}
-                </Select>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Clock3 size={13} aria-hidden className="text-ink-3" />
+                  <Select
+                    className="w-24"
+                    value={String(step.estMin)}
+                    disabled={disabled}
+                    aria-label={`第 ${index + 1} 步预计分钟`}
+                    onChange={(event) => update(index, { estMin: Number(event.target.value) })}
+                  >
+                    {tiers.map((tier) => (
+                      <option key={tier} value={tier}>
+                        {tier} 分钟
+                      </option>
+                    ))}
+                  </Select>
+                </div>
               </div>
             </li>
           );
@@ -142,8 +163,9 @@ export function StepList({ steps, onChange, disabled = false, className }: StepL
         disabled={disabled}
         onClick={add}
         className={cn(
-          "flex h-9 w-full items-center justify-center gap-2 rounded-control border border-dashed border-line-strong t-caption text-ink-2",
-          "hover:bg-sunken focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]",
+          "pressable flex h-10 w-full items-center justify-center gap-1.5 rounded-card border border-dashed border-line-strong/60 bg-surface/35 t-caption font-medium text-ink-2 transition-colors",
+          "hover:border-action/45 hover:bg-action-soft/45 hover:text-ink",
+          "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)]",
           "disabled:pointer-events-none disabled:opacity-40",
         )}
       >
