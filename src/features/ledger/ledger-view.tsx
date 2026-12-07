@@ -2,6 +2,7 @@ import { useDataGuard } from "../../store/data.store";
 import { useEffect, useState } from "react";
 
 import { EvidenceCard } from "../../components/evidence-card";
+import { EvidenceStarChart } from "../../components/evidence-star-chart";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import { EMPTY_DAY_COPY } from "../../lib/domain";
@@ -18,7 +19,7 @@ import {
 } from "../../lib/time";
 import { DayReviewCard } from "./day-review";
 
-/** 账本：最近 7 天，按时间倒序（今天在最上面），每天最多三行记录；不显示比率/连续天数。 */
+/** 星图与账本：顶部单色行动星图 + 下方最近 7 天倒序事实记录；不显示比率/连续天数。 */
 export function LedgerView() {
   const isCurrent = useDataGuard();
   const tasks = useTasksStore((state) => state.tasks);
@@ -62,16 +63,20 @@ export function LedgerView() {
     taskId ? tasks.find((task) => task.id === taskId)?.title ?? null : null;
   const taskStatusOf = (taskId?: string | null) =>
     taskId ? tasks.find((task) => task.id === taskId)?.status ?? null : null;
-  // 倒序：今天 → 6 天前；每天的记录本身也由后端按 occurred_at DESC 返回。
   const days = Array.from({ length: 7 }, (_, index) => dateOffsetString(-index));
 
   return (
-    <div className="workspace-page mx-auto flex w-full max-w-[58rem] flex-col gap-4">
-      <div className="mb-2">
-        <p className="eyebrow text-action">A GENTLE LOOK BACK</p>
-        <h1 className="editorial-title mt-1 text-ink">留意已经发生的事。</h1>
-        <p className="t-body mt-2 text-ink-2">只记录真实发生的，不比较多少。</p>
-      </div>
+    <div className="workspace-page mx-auto flex w-full max-w-[60rem] flex-col gap-5">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="eyebrow text-action">EVIDENCE CONSTELLATION · 行动星图</p>
+          <h1 className="editorial-title mt-1 text-ink">只记录真实发生过的光点。</h1>
+          <p className="t-caption mt-2 text-ink-2">零完成率、零红叉、零中断焦虑。点击任意星点查看证据详情。</p>
+        </div>
+        <span className="num rounded-pill border border-line bg-surface px-3 py-1 font-mono text-[11px] text-ink-2">
+          近 7 天共 {events.length} 条记录
+        </span>
+      </header>
 
       {error ? (
         <Card className="flex items-center justify-between gap-3 p-4">
@@ -82,7 +87,13 @@ export function LedgerView() {
         </Card>
       ) : null}
 
-      <div className="relative space-y-3.5 pl-5 before:absolute before:bottom-4 before:left-[7px] before:top-4 before:w-px before:bg-line">
+      {/* 单色天文台星图 */}
+      <EvidenceStarChart events={events} taskTitleOf={taskTitleOf} />
+
+      {review ? <DayReviewCard review={review} /> : null}
+
+      {/* 最近 7 天事实时间线 */}
+      <div className="relative space-y-3 pl-5 before:absolute before:bottom-4 before:left-[7px] before:top-4 before:w-px before:bg-line">
         {days.map((day) => {
           const isToday = day === today;
           const dayEvents = events
@@ -96,33 +107,39 @@ export function LedgerView() {
                   isToday
                     ? "absolute -left-5 top-4 h-3.5 w-3.5 rounded-full border-2 border-action bg-surface shadow-[0_0_0_3px_var(--action-soft)]"
                     : dayEvents.length > 0
-                      ? "absolute -left-[17px] top-4 h-2.5 w-2.5 rounded-full border border-border-strong bg-surface"
+                      ? "absolute -left-[17px] top-4 h-2.5 w-2.5 rounded-full border border-ink-2 bg-surface"
                       : "absolute -left-[16px] top-3.5 h-2 w-2 rounded-full bg-border-strong/60"
                 }
               />
               <Card
                 className={
                   isToday
-                    ? "overflow-hidden border-action/25 p-0"
+                    ? "overflow-hidden border-action/35 p-0"
                     : dayEvents.length > 0
                       ? "overflow-hidden p-0"
-                      : "overflow-hidden bg-surface/70 p-0 shadow-none"
+                      : "overflow-hidden bg-surface/65 p-0 shadow-none"
                 }
               >
                 <div className="flex items-baseline justify-between">
                   <div
                     className={
                       isToday
-                        ? "flex w-full items-baseline gap-2 border-b border-action/15 bg-action-soft/60 px-4 py-2.5"
-                        : "flex w-full items-baseline gap-2 border-b border-line/80 bg-bg-rail/70 px-4 py-2"
+                        ? "flex w-full items-baseline gap-2 border-b border-action/20 bg-action-soft px-4 py-2.5"
+                        : "flex w-full items-baseline gap-2 border-b border-line bg-bg-rail/60 px-4 py-2"
                     }
                   >
                     <p className="t-body-strong text-ink">{formatDayLabel(day)}</p>
-                    <span className="t-micro text-ink-3">{weekdayLabel(parseLocalDate(day))}</span>
+                    <span className="font-mono text-[11px] text-ink-3">
+                      {weekdayLabel(parseLocalDate(day))}
+                    </span>
                     {isToday ? (
-                      <span className="rounded-pill bg-action/12 px-2 py-0.5 t-micro text-action">今天</span>
+                      <span className="rounded-pill border border-action/35 bg-action-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-action">
+                        TODAY
+                      </span>
                     ) : null}
-                    <span className="num ml-auto t-micro text-ink-3">{dayEvents.length} 条</span>
+                    <span className="num ml-auto font-mono t-micro text-ink-3">
+                      {dayEvents.length} 条
+                    </span>
                   </div>
                 </div>
                 <div className="px-4 py-1">
@@ -147,8 +164,6 @@ export function LedgerView() {
           );
         })}
       </div>
-
-      {review ? <DayReviewCard review={review} /> : null}
     </div>
   );
 }

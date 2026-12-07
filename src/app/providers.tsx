@@ -7,6 +7,7 @@ import { ToastViewport } from "../components/ui/toast";
 import { EVENTS, useAppEvent } from "../lib/events";
 import { errorMessage } from "../lib/errors";
 import type { SessionTick } from "../lib/ipc";
+import { useSensoryPrefs, type AccentPreset } from "../lib/sensory";
 import { ensureTransport } from "../lib/transport";
 import { syncNativeWindowTheme } from "../lib/windows";
 import { startCalendarClock, syncCalendarDay, useCalendarStore } from "../store/calendar.store";
@@ -24,6 +25,7 @@ export type WindowKind = "main" | "capture" | "bar" | "settings" | "preview";
 
 export interface AppearanceOverride {
   theme?: "light" | "dark" | "auto" | null;
+  accent?: AccentPreset | null;
   highContrast?: boolean | null;
   colorVisionFriendly?: boolean | null;
   /** 与设置同语义：`full` 强制完整动效、`reduce` 强制关闭，`auto` 跟随系统。 */
@@ -85,6 +87,7 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
   const settings = useSettingsStore((state) => state.settings);
   const plan = usePlanStore((state) => state.plan);
   const sessionTaskId = useSessionStore((state) => state.session?.taskId);
+  const { accent: sensoryAccent } = useSensoryPrefs();
   const systemDark = useSystemDark();
   const [ready, setReady] = useState(false);
   const hydratingSession = useRef<{ id: string | null; sequence: number } | null>(null);
@@ -278,6 +281,7 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
     const theme = appearanceOverride?.theme ?? settings?.theme ?? "auto";
     const resolved = theme === "auto" ? (systemDark ? "dark" : "light") : theme;
     root.dataset.theme = resolved;
+    root.dataset.accent = appearanceOverride?.accent ?? sensoryAccent;
     if (windowKind === "main" && root.dataset.windowChrome === "macos") {
       void syncNativeWindowTheme(resolved);
     }
@@ -298,9 +302,11 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
     root.style.setProperty("--scale", String(settings?.fontScale ?? 1));
   }, [
     appearanceOverride?.theme,
+    appearanceOverride?.accent,
     appearanceOverride?.highContrast,
     appearanceOverride?.colorVisionFriendly,
     appearanceOverride?.reduceMotion,
+    sensoryAccent,
     settings,
     systemDark,
     windowKind,

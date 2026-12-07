@@ -2,6 +2,7 @@ import { RotateCcw } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { Providers, type AppearanceOverride } from "../app/providers";
+import { CelebrationOverlay } from "../components/celebration-overlay";
 import { CrisisCard } from "../components/crisis-card";
 import { Button } from "../components/ui/button";
 import { cn } from "../components/ui/cn";
@@ -14,6 +15,7 @@ import { ConsentFlow } from "../features/settings/consent-flow";
 import { SettingsView } from "../features/settings/settings-view";
 import type { BarState, ParsedTask } from "../lib/ipc";
 import { mockPreset, type MockPresetName } from "../lib/mock-transport";
+import { ACCENT_META, ACCENT_ORDER, type AccentPreset } from "../lib/sensory";
 import { usePlanStore } from "../store/plan.store";
 import { useSessionStore } from "../store/session.store";
 import { useSettingsStore } from "../store/settings.store";
@@ -232,6 +234,29 @@ const SCENARIOS: Scenario[] = [
     render: () => <MainShell initialOverlay="breakdown" embeddedOverlays />,
   },
   {
+    id: "main-celebration-breakthrough",
+    group: "主窗口",
+    label: "庆典 · 破壁拿下",
+    preset: "default",
+    width: 900,
+    height: 700,
+    render: () => (
+      <div className="h-full p-6">
+        <CelebrationOverlay
+          embedded
+          preview={{
+            id: 1,
+            kind: "completed",
+            taskTitle: "写周报",
+            stepAction: "打开周报文档，写 3 个关键词",
+            minutes: 10,
+            note: "其实写下第一个词之后就顺了。",
+          }}
+        />
+      </div>
+    ),
+  },
+  {
     id: "main-blocker",
     group: "主窗口",
     label: "卡住四宫格",
@@ -395,12 +420,13 @@ function resetClientState(): void {
   usePlanStore.setState({ plan: null, loading: true, error: null });
   useSessionStore.setState({ session: null, tick: null, loading: true, error: null });
   useSettingsStore.setState({ settings: null, loading: true, error: null, consents: {} });
-  useUiStore.setState({ consentPrompt: null, crisisOpen: false, toast: null });
+  useUiStore.setState({ consentPrompt: null, crisisOpen: false, toast: null, celebration: null });
 }
 
 export function PreviewPage() {
   const [scenarioId, setScenarioId] = useState(INITIAL.id);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [accent, setAccent] = useState<AccentPreset>("vermilion");
   const [contrast, setContrast] = useState(false);
   const [colorVision, setColorVision] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -409,6 +435,7 @@ export function PreviewPage() {
   const scenario = SCENARIOS.find((item) => item.id === scenarioId) ?? INITIAL;
   const appearance: AppearanceOverride = {
     theme,
+    accent,
     highContrast: contrast,
     colorVisionFriendly: colorVision,
     // 预览页只提供一个开关，映射成应用内的显式选择（而非跟随系统），
@@ -442,11 +469,20 @@ export function PreviewPage() {
           <Segmented<"light" | "dark">
             label="预览主题"
             options={[
-              { value: "light", label: "浅色" },
-              { value: "dark", label: "深色" },
+              { value: "light", label: "钛瓷白" },
+              { value: "dark", label: "曜石黑" },
             ]}
             value={theme}
             onChange={setTheme}
+          />
+          <Segmented<AccentPreset>
+            label="单一信号色"
+            options={ACCENT_ORDER.map((value) => ({
+              value,
+              label: ACCENT_META[value].label.slice(0, 2),
+            }))}
+            value={accent}
+            onChange={setAccent}
           />
           <Button
             variant={contrast ? "secondary" : "ghost"}

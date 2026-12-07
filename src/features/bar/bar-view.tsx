@@ -1,4 +1,4 @@
-import { Pause, Play, Plus, Sparkles } from "lucide-react";
+import { Pause, Play, Plus } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 
@@ -9,6 +9,7 @@ import { useBarState, useSessionTick } from "../../lib/events";
 import type { BarState } from "../../lib/ipc";
 import { ipc } from "../../lib/ipc";
 import { SPRING_SNAPPY } from "../../lib/motion";
+import { playTactileClick } from "../../lib/sensory";
 import { formatOvertime, formatRemaining } from "../../lib/time";
 import { openWindow } from "../../lib/windows";
 import { useUiStore } from "../../store/ui.store";
@@ -17,13 +18,11 @@ export interface BarViewProps {
   previewState?: BarState;
 }
 
-/** 320×44 悬浮条：只显示一条状态与两个动作，不抢焦点。 */
+/** 320×44 悬浮陪伴胶囊（MONO PULSE）：极简黑白底 + 单一信号色底部进度细线 + 呼吸声波。 */
 export function BarView({ previewState }: BarViewProps) {
   const [live, setLive] = useState<BarState | null>(null);
   useBarState(setLive);
   useSessionTick((tick) => {
-    // 无会话的心跳只带 hasSession:false。若把它当成「还在跑」，
-    // 悬浮条会在会话刚结束时短暂显示 running，看上去像卡住了。
     if (tick.hasSession === false) return;
     setLive((current) => {
       if (!current) return current;
@@ -59,7 +58,7 @@ export function BarView({ previewState }: BarViewProps) {
         : state.mode === "capture_hint"
           ? "按快捷键记一条"
           : state.idleCount > 0
-            ? `今天 ${state.idleCount} 件${state.title ? ` · 下一件：${state.title}` : ""}`
+            ? `今天 ${state.idleCount} 件${state.title ? ` · ${state.title}` : ""}`
             : "今天没有安排 · 记一条？";
 
   const time = isOvertime
@@ -73,6 +72,7 @@ export function BarView({ previewState }: BarViewProps) {
       useUiStore.getState().showToast("计时状态还在同步，请稍后再试。");
       return;
     }
+    playTactileClick(isPaused ? 620 : 420);
     try {
       if (isPaused) await ipc.sessionResume(state.sessionId);
       else if (isRunning || isOvertime) await ipc.sessionPause(state.sessionId);
@@ -87,17 +87,17 @@ export function BarView({ previewState }: BarViewProps) {
       layout
       transition={SPRING_SNAPPY}
       className={cn(
-        "relative flex h-11 w-full items-center gap-1.5 overflow-hidden rounded-pill pl-3 pr-1.5",
+        "relative flex h-11 w-full items-center gap-1.5 overflow-hidden rounded-pill pl-3.5 pr-1.5",
         hasSession
-          ? "border border-[var(--spotlight-line)] bg-[linear-gradient(135deg,var(--spotlight),var(--spotlight-deep))] text-[var(--spotlight-ink)] shadow-[inset_0_1px_0_var(--highlight-spotlight),var(--shadow-spotlight)]"
-          : "bar-surface border border-border-strong/30 text-ink shadow-float",
+          ? "border border-[var(--spotlight-line)] bg-[linear-gradient(145deg,var(--spotlight),var(--spotlight-deep))] text-[var(--spotlight-ink)] shadow-[inset_0_1px_0_var(--highlight-spotlight),var(--shadow-spotlight)]"
+          : "bar-surface border border-line-strong text-ink shadow-float",
       )}
     >
       <button
         type="button"
         onClick={() => void openWindow("main")}
         className={cn(
-          "pressable flex min-w-0 flex-1 items-center gap-2 rounded-pill py-1 text-left focus-visible:ring-2 focus-visible:ring-offset-2",
+          "pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-pill py-1 text-left focus-visible:ring-2 focus-visible:ring-offset-2",
           hasSession
             ? "focus-visible:ring-[var(--spotlight-accent)] focus-visible:ring-offset-[var(--spotlight-deep)]"
             : "focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-[var(--bg-canvas)]",
@@ -105,28 +105,26 @@ export function BarView({ previewState }: BarViewProps) {
         aria-label="打开主窗口"
       >
         {hasSession ? (
-          <span aria-hidden className="relative grid size-4 shrink-0 place-items-center">
-            {isRunning ? (
-              <span className="absolute inset-0 animate-ping rounded-full bg-[var(--spotlight-accent)]/30" />
-            ) : null}
+          isRunning ? (
+            <span aria-hidden className="flex h-3.5 shrink-0 items-center gap-0.5">
+              <span className="eq-bar-1 w-0.5 rounded-full bg-[var(--spotlight-accent)]" />
+              <span className="eq-bar-2 w-0.5 rounded-full bg-[var(--spotlight-ink)]/75" />
+              <span className="eq-bar-3 w-0.5 rounded-full bg-[var(--spotlight-accent)]" />
+            </span>
+          ) : (
             <span
+              aria-hidden
               className={cn(
-                "h-2 w-2 rounded-full",
-                isRunning
-                  ? "bg-[var(--spotlight-accent)] shadow-[0_0_8px_var(--spotlight-accent)]"
-                  : isOvertime
-                    ? "bg-overtime shadow-[0_0_8px_var(--overtime)]"
-                    : "bg-[var(--spotlight-muted)]/60",
+                "h-2 w-2 shrink-0 rounded-full",
+                isOvertime ? "bg-overtime" : "bg-[var(--spotlight-muted)]/60",
               )}
             />
-          </span>
+          )
         ) : (
           <span
             aria-hidden
-            className="grid size-5 shrink-0 place-items-center rounded-full bg-action-soft text-action"
-          >
-            <Sparkles size={11} />
-          </span>
+            className="h-2 w-2 shrink-0 rounded-full bg-action"
+          />
         )}
 
         <span
@@ -143,10 +141,10 @@ export function BarView({ previewState }: BarViewProps) {
             className={cn(
               "num shrink-0 rounded-pill px-2 py-0.5 font-mono text-[12px] font-semibold tracking-tight",
               isOvertime
-                ? "bg-white/12 text-[var(--overtime)]"
+                ? "bg-white/10 text-[var(--overtime)]"
                 : isPaused
-                  ? "bg-white/10 text-[var(--spotlight-muted)]"
-                  : "bg-white/14 text-[var(--spotlight-accent)]",
+                  ? "bg-white/8 text-[var(--spotlight-muted)]"
+                  : "bg-white/12 text-[var(--spotlight-ink)]",
             )}
           >
             {time}
@@ -158,7 +156,7 @@ export function BarView({ previewState }: BarViewProps) {
         <IconButton
           label={isPaused ? "继续计时" : "暂停计时"}
           onClick={() => void togglePause()}
-          className="h-8 w-8 rounded-full bg-white/12 text-[var(--spotlight-ink)] hover:bg-white/22"
+          className="h-8 w-8 rounded-full bg-white/10 text-[var(--spotlight-ink)] hover:bg-white/20"
         >
           {isPaused ? <Play size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
         </IconButton>
@@ -166,16 +164,34 @@ export function BarView({ previewState }: BarViewProps) {
 
       <IconButton
         label="记一条"
-        onClick={() => void openWindow("capture")}
+        onClick={() => {
+          playTactileClick(600);
+          void openWindow("capture");
+        }}
         className={cn(
           "h-8 w-8 rounded-full",
           hasSession
-            ? "bg-white/12 text-[var(--spotlight-ink)] hover:bg-white/22"
-            : "bg-action text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.25)] hover:bg-action-hover",
+            ? "bg-action text-[var(--action-fg)] hover:bg-action-hover"
+            : "bg-action text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.22)] hover:bg-action-hover",
         )}
       >
         <Plus size={15} aria-hidden />
       </IconButton>
+
+      {/* 底部 2px 精密状态信号细线 */}
+      {hasSession ? (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-0 h-[2px]",
+            isOvertime
+              ? "bg-overtime/75"
+              : isPaused
+                ? "bg-white/20"
+                : "bg-[var(--spotlight-accent)]",
+          )}
+        />
+      ) : null}
     </motion.div>
   );
 }

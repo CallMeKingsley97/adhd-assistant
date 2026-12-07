@@ -35,7 +35,7 @@ export function Segmented<T extends string>({
       role="group"
       aria-label={label}
       className={cn(
-        "inline-flex flex-wrap items-center gap-1 rounded-control border border-line bg-sunken/85 p-1 shadow-[inset_0_1px_2px_#261a2a0a]",
+        "inline-flex flex-wrap items-center gap-1 rounded-control border border-line bg-sunken/85 p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.08)]",
         className,
       )}
     >
@@ -61,7 +61,7 @@ export function Segmented<T extends string>({
                 layoutId={`segmented-pill-${pillId}`}
                 transition={SPRING_SNAPPY}
                 aria-hidden
-                className="absolute inset-0 -z-10 rounded-chip border border-line bg-surface shadow-[inset_0_1px_0_var(--highlight-top),0_1px_3px_#261a2a12]"
+                className="absolute inset-0 -z-10 rounded-chip border border-line-strong/80 bg-surface shadow-[inset_0_1px_0_var(--highlight-top),0_1px_4px_rgba(0,0,0,0.14)]"
               />
             ) : null}
             {option.label}

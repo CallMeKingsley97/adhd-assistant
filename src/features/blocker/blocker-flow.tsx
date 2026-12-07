@@ -190,12 +190,18 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
             <div className="h-12 w-full rounded-control bg-sunken" />
           </div>
         ) : (
-          <div key={`${intervention.blocker}-${altIndex ?? "base"}`} className="anim-remedy space-y-3">
-            <div className="flex items-center gap-2">
-              <h3 className="t-h1 text-ink">{action}</h3>
-              <AiBadge mode={intervention.inference} />
+          <div key={`${intervention.blocker}-${altIndex ?? "base"}`} className="anim-remedy space-y-3.5">
+            <div className="rounded-control border border-action/40 bg-action-soft p-4">
+              <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-action">
+                <span>MICRO REMEDY READY · 专属微解药</span>
+                <span className="num font-semibold">{String(minutes).padStart(2, "0")} MIN</span>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <h3 className="t-h1 text-ink">{action}</h3>
+                <AiBadge mode={intervention.inference} />
+              </div>
+              <p className="t-caption mt-2 text-ink-2">{intervention.rationale}</p>
             </div>
-            <p className="t-body text-ink-2">{intervention.rationale}</p>
             {intervention.alternatives.length > 0 ? (
               <div className="flex flex-wrap gap-2">
                 {intervention.alternatives.map((alternative, index) => (
@@ -207,7 +213,7 @@ export function BlockerFlow({ task, onClose, embedded = false }: BlockerFlowProp
                     className={cn(
                       "pressable h-9 rounded-chip border px-3 t-caption transition-colors",
                       altIndex === index
-                        ? "border-ink bg-sunken text-ink"
+                        ? "border-action bg-action-soft font-medium text-ink"
                         : "border-line bg-surface text-ink-2 hover:bg-sunken",
                     )}
                   >

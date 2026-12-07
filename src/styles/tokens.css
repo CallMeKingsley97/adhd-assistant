@@ -1,69 +1,75 @@
 /* ============================================================
- * 夕照书桌（Afterglow Desk）设计令牌
+ * MONO PULSE（零度脉冲）设计令牌
+ * 92% 建筑级纯黑白灰 + 8% 严格单一信号色（默认炽橙，支持纯银黑白/冷松单色）。
  * 颜色只允许出现在本文件；组件层一律引用变量或 Tailwind 映射。
  * ============================================================ */
 
 :root {
   color-scheme: light;
 
-  /* ---- 颜色 · 亮色（默认） ---- */
-  --bg-canvas: #f7f4ef;
-  --bg-surface: #fffdfa;
-  --bg-sunken: #efe9e4;
-  --bg-rail: #f0ebe5;
-  --border: #e3d9d2;
-  --border-strong: #82736e;
-  --ink: #29222a;
-  --ink-secondary: #51454f;
-  --ink-tertiary: #665861;
-  --action: #7d423b;
-  --action-hover: #66332d;
-  --action-soft: #f5e3dc;
-  --time: #376554;
-  --time-soft: #e5eee4;
-  --evidence: #38654e;
-  --overtime: #585e74;
-  --focus-ring: #8b4b43;
-  --spotlight: #312432;
-  --spotlight-deep: #211b28;
-  --spotlight-line: #655063;
-  --spotlight-ink: #fff7ef;
-  --spotlight-muted: #dcc9d5;
-  --spotlight-accent: #f2bda1;
-  --spotlight-hover: #ffd7bf;
-  --spotlight-step: #211b289e;
-  --spotlight-step-line: rgba(242, 189, 161, 0.24);
-  --spotlight-orbit: #f2bda148;
-  --spotlight-orbit-soft: #f2bda11f;
-  --canvas-glow: rgba(217, 138, 108, 0.08);
-  --overlay-dim: #2017208c;
+  /* ---- 颜色 · 亮色（钛瓷白 Titanium Ceramic） ---- */
+  --bg-canvas: #f4f4f1;
+  --bg-surface: #ffffff;
+  --bg-sunken: #ecece8;
+  --bg-rail: #f0f0ec;
+  --border: rgba(9, 9, 11, 0.095);
+  --border-strong: rgba(9, 9, 11, 0.22);
+  --ink: #09090b;
+  --ink-secondary: #52525b;
+  --ink-tertiary: #71717a;
 
-  /* 主按钮文字在亮色为白，在暗色覆写为深色画布。 */
-  --action-fg: var(--bg-surface);
+  /* 唯一信号色默认（炽橙信号 Vermilion，可被 [data-accent] 覆写） */
+  --action: #ea4c00;
+  --action-hover: #d14300;
+  --action-soft: rgba(234, 76, 0, 0.1);
+  --action-fg: #ffffff;
+  --time: var(--action);
+  --time-soft: var(--action-soft);
+  --evidence: var(--action);
+  --overtime: #475569;
+  --focus-ring: var(--action);
 
-  /* ---- 字体 ---- */
-  --font-sans: "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", -apple-system,
+  /* 聚光单体（亮色下使用高对比钛瓷光学表面，不再用厚重梅紫块） */
+  --spotlight: #111114;
+  --spotlight-deep: #09090b;
+  --spotlight-line: rgba(255, 255, 255, 0.16);
+  --spotlight-ink: #fafafa;
+  --spotlight-muted: #a1a1aa;
+  --spotlight-accent: #ff5500;
+  --spotlight-hover: #ff6e24;
+  --spotlight-step: rgba(24, 24, 28, 0.85);
+  --spotlight-step-line: rgba(255, 255, 255, 0.12);
+  --spotlight-orbit: rgba(255, 85, 0, 0.22);
+  --spotlight-orbit-soft: rgba(255, 255, 255, 0.08);
+
+  --dot-pattern: rgba(9, 9, 11, 0.06);
+  --canvas-glow: rgba(234, 76, 0, 0.07);
+  --overlay-dim: rgba(9, 9, 11, 0.56);
+  --dock-surface: rgba(255, 255, 255, 0.86);
+
+  /* ---- 字体（工业精密无衬线 + 严格等宽遥测） ---- */
+  --font-sans: "PingFang SC", "SF Pro Display", "Microsoft YaHei UI", "Noto Sans SC", -apple-system,
     "Segoe UI", system-ui, sans-serif;
-  --font-mono: "SF Mono", "Cascadia Mono", ui-monospace, "Menlo", monospace;
-  --font-editorial: "Songti SC", "Noto Serif CJK SC", "SimSun", Georgia, serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, "Menlo", monospace;
+  --font-editorial: "SF Pro Display", "PingFang SC", "Helvetica Neue", -apple-system, sans-serif;
 
   /* ---- 字号 / 行高（全部 rem，随 html font-size 缩放） ---- */
-  --text-display: clamp(1.85rem, 4.4vw, 3.25rem);
-  --text-display-lh: 1.16;
+  --text-display: clamp(1.65rem, 3.6vw, 2.55rem);
+  --text-display-lh: 1.15;
   --text-h1: 1.375rem;
-  --text-h1-lh: 2rem;
-  --text-h2: 1.125rem;
-  --text-h2-lh: 1.75rem;
+  --text-h1-lh: 1.95rem;
+  --text-h2: 1.0625rem;
+  --text-h2-lh: 1.65rem;
   --text-body: 0.9375rem;
-  --text-body-lh: 1.625rem;
+  --text-body-lh: 1.6rem;
   --text-body-strong: 0.9375rem;
-  --text-body-strong-lh: 1.625rem;
+  --text-body-strong-lh: 1.6rem;
   --text-caption: 0.8125rem;
   --text-caption-lh: 1.375rem;
   --text-micro: 0.6875rem;
   --text-micro-lh: 1rem;
-  --text-timer: 2.5rem;
-  --text-timer-lh: 2.75rem;
+  --text-timer: 2.75rem;
+  --text-timer-lh: 2.95rem;
 
   /* ---- 间距 ---- */
   --space-1: 0.25rem;
@@ -79,16 +85,16 @@
   /* ---- 圆角 ---- */
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
-  --radius-lg: 1.125rem;
+  --radius-lg: 1.25rem;
   --radius-pill: 999px;
 
-  /* ---- 高光与分层阴影（Apple 层次深度） ---- */
-  --highlight-top: rgb(255 255 255 / 0.8);
-  --highlight-spotlight: rgb(255 245 235 / 0.18);
-  --shadow-card: 0 1px 2px #261a2a08, 0 4px 14px -2px #261a2a0a;
-  --shadow-card-hover: 0 4px 10px -2px #261a2a0f, 0 12px 28px -4px #261a2a14;
-  --shadow-spotlight: 0 18px 44px -8px #261a2a42, 0 4px 14px #261a2a1e;
-  --shadow-elevation-float: 0 22px 58px -8px #261a2a34, 0 4px 16px #261a2a16;
+  /* ---- 高光与分层阴影（纯中性黑影，零偏色） ---- */
+  --highlight-top: rgba(255, 255, 255, 0.85);
+  --highlight-spotlight: rgba(255, 255, 255, 0.14);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px -6px rgba(0, 0, 0, 0.07);
+  --shadow-card-hover: 0 4px 12px -2px rgba(0, 0, 0, 0.08), 0 14px 32px -8px rgba(0, 0, 0, 0.11);
+  --shadow-spotlight: 0 22px 54px -16px rgba(0, 0, 0, 0.34), 0 4px 14px rgba(0, 0, 0, 0.14);
+  --shadow-elevation-float: 0 22px 58px -12px rgba(0, 0, 0, 0.22), 0 4px 16px rgba(0, 0, 0, 0.08);
 
   /* ---- 层级 ---- */
   --z-base: 0;
@@ -103,7 +109,6 @@
   --dur-view: 180ms;
   --dur-remedy: 200ms;
   --dur-ring: 1000ms;
-  /* 进行中块的呼吸节奏：比计时环慢，像纸张上的一次轻微起落。 */
   --dur-pulse: 2400ms;
   --ease-paper: cubic-bezier(0.2, 0.8, 0.2, 1);
 
@@ -111,58 +116,124 @@
   --scale: 1;
 }
 
+/* ---- 颜色 · 暗色（曜石黑 Obsidian Matte） ---- */
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-canvas: #1e1a21;
-  --bg-surface: #2a242d;
-  --bg-sunken: #332b36;
-  --bg-rail: #231e27;
-  --border: #493d4a;
-  --border-strong: #ac9aa9;
-  --ink: #fcf2ee;
-  --ink-secondary: #e2d2de;
-  --ink-tertiary: #c0afbd;
-  --action: #f2bda1;
-  --action-hover: #ffd7bf;
-  --action-soft: #493039;
-  --time: #b0d6bb;
-  --time-soft: #293c34;
-  --evidence: #b0d6bb;
-  --overtime: #b7bed7;
-  --focus-ring: #f2bda1;
-  --spotlight: #3b2b3f;
-  --spotlight-line: #a48da1;
-  --spotlight-step: #1e1726a6;
-  --spotlight-step-line: rgba(242, 189, 161, 0.26);
-  --canvas-glow: rgba(242, 189, 161, 0.06);
-  --overlay-dim: #100b15b3;
-  --action-fg: var(--bg-canvas);
-  --highlight-top: rgba(255, 255, 255, 0.09);
-  --highlight-spotlight: rgba(255, 232, 214, 0.16);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.2);
-  --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.36), 0 12px 28px rgba(0, 0, 0, 0.28);
-  --shadow-spotlight: 0 22px 52px rgba(0, 0, 0, 0.45), 0 6px 16px rgba(0, 0, 0, 0.28);
-  --shadow-elevation-float: 0 24px 64px rgba(0, 0, 0, 0.52), 0 8px 20px rgba(0, 0, 0, 0.3);
+  --bg-canvas: #09090b;
+  --bg-surface: #111114;
+  --bg-sunken: #18181c;
+  --bg-rail: #0d0d10;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --ink: #fafafa;
+  --ink-secondary: #a1a1aa;
+  --ink-tertiary: #71717a;
+
+  --action: #ff5500;
+  --action-hover: #ff6e24;
+  --action-soft: rgba(255, 85, 0, 0.14);
+  --action-fg: #ffffff;
+  --time: var(--action);
+  --time-soft: var(--action-soft);
+  --evidence: var(--action);
+  --overtime: #94a3b8;
+  --focus-ring: var(--action);
+
+  --spotlight: #131317;
+  --spotlight-deep: #0c0c0f;
+  --spotlight-line: rgba(255, 255, 255, 0.16);
+  --spotlight-ink: #fafafa;
+  --spotlight-muted: #a1a1aa;
+  --spotlight-accent: #ff5500;
+  --spotlight-hover: #ff6e24;
+  --spotlight-step: rgba(9, 9, 11, 0.72);
+  --spotlight-step-line: rgba(255, 255, 255, 0.11);
+  --spotlight-orbit: rgba(255, 85, 0, 0.2);
+  --spotlight-orbit-soft: rgba(255, 255, 255, 0.06);
+
+  --dot-pattern: rgba(255, 255, 255, 0.055);
+  --canvas-glow: rgba(255, 85, 0, 0.11);
+  --overlay-dim: rgba(4, 4, 6, 0.76);
+  --dock-surface: rgba(15, 15, 19, 0.86);
+
+  --highlight-top: rgba(255, 255, 255, 0.08);
+  --highlight-spotlight: rgba(255, 255, 255, 0.13);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -8px rgba(0, 0, 0, 0.42);
+  --shadow-card-hover: 0 6px 16px -4px rgba(0, 0, 0, 0.5), 0 16px 36px -8px rgba(0, 0, 0, 0.48);
+  --shadow-spotlight: 0 24px 60px -12px rgba(0, 0, 0, 0.72), 0 6px 18px rgba(0, 0, 0, 0.4);
+  --shadow-elevation-float: 0 26px 68px -10px rgba(0, 0, 0, 0.72), 0 8px 22px rgba(0, 0, 0, 0.45);
 }
 
-/* 高对比：次要文字抬到主墨，分隔线抬到强边界。 */
+/* ============================================================
+ * 单一信号色预设（Strict Single-Accent System）
+ * ============================================================ */
+
+/* 预设 2：纯银黑白（Chrome Monochrome） */
+[data-accent="chrome"] {
+  --action: #18181b;
+  --action-hover: #27272a;
+  --action-soft: rgba(24, 24, 27, 0.09);
+  --action-fg: #ffffff;
+  --spotlight-accent: #fafafa;
+  --spotlight-hover: #e4e4e7;
+  --spotlight-orbit: rgba(255, 255, 255, 0.16);
+  --canvas-glow: rgba(9, 9, 11, 0.05);
+}
+
+[data-theme="dark"][data-accent="chrome"] {
+  --action: #f4f4f5;
+  --action-hover: #ffffff;
+  --action-soft: rgba(244, 244, 245, 0.13);
+  --action-fg: #09090b;
+  --spotlight-accent: #fafafa;
+  --spotlight-hover: #e4e4e7;
+  --spotlight-orbit: rgba(255, 255, 255, 0.15);
+  --canvas-glow: rgba(255, 255, 255, 0.07);
+}
+
+/* 预设 3：冷松单色（Arctic Sage） */
+[data-accent="sage"] {
+  --action: #059669;
+  --action-hover: #047857;
+  --action-soft: rgba(5, 150, 105, 0.11);
+  --action-fg: #ffffff;
+  --spotlight-accent: #10b981;
+  --spotlight-hover: #34d399;
+  --spotlight-orbit: rgba(16, 185, 129, 0.22);
+  --canvas-glow: rgba(5, 150, 105, 0.07);
+}
+
+[data-theme="dark"][data-accent="sage"] {
+  --action: #10b981;
+  --action-hover: #34d399;
+  --action-soft: rgba(16, 185, 129, 0.14);
+  --action-fg: #04130d;
+  --spotlight-accent: #10b981;
+  --spotlight-hover: #34d399;
+  --spotlight-orbit: rgba(16, 185, 129, 0.2);
+  --canvas-glow: rgba(16, 185, 129, 0.1);
+}
+
+/* ============================================================
+ * 无障碍覆写：高对比 / 色弱友好 / 减少动效
+ * ============================================================ */
 [data-contrast="high"] {
   --ink-secondary: var(--ink);
   --ink-tertiary: var(--ink-secondary);
   --border: var(--border-strong);
   --spotlight-muted: var(--spotlight-ink);
-  --spotlight-line: #b09bab;
-  --spotlight-step: #151018eb;
-  --spotlight-step-line: #b09bab;
+  --spotlight-line: rgba(255, 255, 255, 0.45);
+  --spotlight-step: #09090b;
+  --spotlight-step-line: rgba(255, 255, 255, 0.38);
   --canvas-glow: transparent;
+  --dot-pattern: transparent;
 }
 
-/* 色弱：状态从不只靠色相表达（组件同时给出文字/图标），并加强边界可见度。 */
+/* 色弱：状态从不只靠色相表达（组件同时给出文字/图标/几何符号），并加强边界可见度。 */
 [data-cvd="true"] {
   --border-strong: var(--ink-tertiary);
 }
 
-/* 减少动效：系统偏好或应用内开关任一开启，全部时长归零。 */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-capture: 0ms;
@@ -184,17 +255,13 @@
 }
 
 /*
- * 应用内显式选「完整动效」时覆盖系统偏好：这一档的意义就在于「我知道系统设了
- * 减少动效，但这个应用我想要动效」。没有这段，设置页里的「完整」就是个死选项。
- *
- * 只恢复过渡类时长（与文件开头的设计值一致）；`--dur-ring` 是 1Hz 计时环的
- * 节奏，属于功能而非装饰，不在这里覆盖。
+ * 应用内显式选「完整动效」时覆盖系统偏好。
+ * 只恢复过渡类时长；`--dur-ring` 是 1Hz 计时环节奏，属于功能而非装饰。
  */
 [data-motion="full"] {
   --dur-capture: 140ms;
   --dur-result: 160ms;
   --dur-view: 180ms;
   --dur-remedy: 200ms;
-  /* 呼吸块属于「能看见时间在走」的语义提示，完整动效档恢复它。 */
   --dur-pulse: 2400ms;
 }

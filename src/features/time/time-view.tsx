@@ -134,9 +134,9 @@ export function TimeView({ initialRange = "today", onStartFocus }: TimeViewProps
     <div className="workspace-page mx-auto flex w-full max-w-[68rem] flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="eyebrow text-action">A GENTLE TALLY</p>
+          <p className="eyebrow text-action">TIME TELEMETRY · 时间节律</p>
           <h1 className="editorial-title mt-1 text-ink">时间都去哪儿了。</h1>
-          <p className="t-body mt-2 text-ink-2">只记录已经发生的事，没有应该怎样。</p>
+          <p className="t-caption mt-2 text-ink-2">只记录真实发生的时间块，不做评分与排名比较。</p>
         </div>
 
         <Segmented<RangePreset>

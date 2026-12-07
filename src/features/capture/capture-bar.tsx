@@ -354,7 +354,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
 
   return (
     <div className="anim-capture" onKeyDown={handleRootKeyDown}>
-      <FloatingCard className="w-full overflow-hidden rounded-[18px] border-border-strong/35">
+      <FloatingCard className="w-full overflow-hidden rounded-[18px] border-line-strong">
         <AnimatePresence mode="wait" initial={false}>
           {stage === "input" ? (
             <motion.div
@@ -365,8 +365,8 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
               transition={SPRING_UI}
               className="flex h-[62px] items-center gap-2.5 px-2.5"
             >
-              <label className="flex h-[46px] min-w-0 flex-1 cursor-text items-center gap-2.5 rounded-[12px] px-2 transition-all focus-within:bg-surface/85 focus-within:shadow-[inset_0_1px_0_var(--highlight-top),0_0_0_1.5px_var(--focus-ring)]">
-                <span className="grid size-8 shrink-0 place-items-center rounded-[10px] border border-action/20 bg-action-soft/85 text-action shadow-[inset_0_1px_0_rgb(255_255_255/0.35)]">
+              <label className="flex h-[46px] min-w-0 flex-1 cursor-text items-center gap-2.5 rounded-[12px] px-2 transition-all focus-within:bg-surface/90 focus-within:shadow-[inset_0_1px_0_var(--highlight-top),0_0_0_1.5px_var(--focus-ring)]">
+                <span className="grid size-8 shrink-0 place-items-center rounded-[10px] border border-action/30 bg-action-soft text-action">
                   <PenLine size={15} aria-hidden />
                 </span>
                 <span className="sr-only">记下脑中这件事</span>
@@ -400,7 +400,7 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
                 type="button"
                 disabled={busy || text.trim().length < 2}
                 onClick={() => void submit()}
-                className="pressable inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[12px] bg-action px-4 t-caption font-medium whitespace-nowrap text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.26),0_2px_6px_#261a2a24] transition-colors enabled:hover:bg-action-hover disabled:bg-sunken disabled:text-ink-3 disabled:shadow-none"
+                className="pressable inline-flex h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[12px] bg-action px-4 t-caption font-semibold whitespace-nowrap text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_4px_12px_rgba(0,0,0,0.22)] transition-colors enabled:hover:bg-action-hover disabled:bg-sunken disabled:text-ink-3 disabled:shadow-none"
               >
                 <CornerDownLeft size={14} aria-hidden />
                 记下
@@ -420,8 +420,8 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
               <div className="flex items-center gap-2">
                 <p className="t-body-strong min-w-0 truncate text-ink">{parsed.title}</p>
                 <AiBadge mode={parsed.inference} />
-                <span className="num ml-auto shrink-0 rounded-pill bg-time-soft px-2 py-0.5 t-micro font-medium text-time">
-                  约 {parsed.nextStep.estMin} 分钟
+                <span className="num ml-auto shrink-0 rounded-pill border border-action/30 bg-action-soft px-2 py-0.5 font-mono t-micro font-semibold text-action">
+                  {String(parsed.nextStep.estMin).padStart(2, "0")} MIN
                 </span>
                 <IconButton
                   label="关闭，任务已收进待处理箱"

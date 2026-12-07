@@ -14,13 +14,13 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary:
-    "bg-action text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.24),0_2px_6px_-1px_#261a2a26] hover:bg-action-hover hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.28),0_4px_10px_-2px_#261a2a30]",
+    "bg-action text-[var(--action-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_4px_14px_-4px_rgba(0,0,0,0.32)] hover:bg-action-hover hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.28),0_8px_22px_-6px_rgba(0,0,0,0.4)]",
   secondary:
-    "border border-line-strong/80 bg-surface text-ink shadow-[inset_0_1px_0_var(--highlight-top),0_1px_2px_#261a2a0a] hover:border-line-strong hover:bg-sunken/80",
+    "border border-line-strong bg-surface text-ink shadow-[inset_0_1px_0_var(--highlight-top),0_1px_2px_rgba(0,0,0,0.08)] hover:border-ink/40 hover:bg-sunken/80",
   ghost: "text-ink-2 hover:bg-sunken/80 hover:text-ink",
-  ink: "bg-ink text-canvas shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_2px_6px_#261a2a1c] hover:bg-ink-2",
+  ink: "bg-ink text-canvas shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_2px_8px_rgba(0,0,0,0.22)] hover:opacity-90",
   spotlight:
-    "bg-spotlight-accent text-spotlight-deep font-semibold shadow-[inset_0_1px_0_rgb(255_255_255/0.5),0_4px_14px_rgba(0,0,0,0.28)] hover:bg-spotlight-hover hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.58),0_6px_18px_rgba(0,0,0,0.34)]",
+    "signal-sheen bg-action text-[var(--action-fg)] font-semibold shadow-[inset_0_1px_0_rgb(255_255_255/0.26),0_8px_24px_-6px_rgba(0,0,0,0.45)] hover:bg-action-hover",
 };
 
 const SIZES: Record<ButtonSize, string> = {
@@ -30,7 +30,7 @@ const SIZES: Record<ButtonSize, string> = {
 };
 
 const BASE =
-  "pressable relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-control font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 " +
+  "pressable relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-control font-medium transition-[background-color,border-color,color,box-shadow,transform,opacity] duration-150 " +
   "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] " +
   "disabled:pointer-events-none disabled:opacity-40";
 

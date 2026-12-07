@@ -337,10 +337,10 @@ function PlanDayView({ targetDay, targetRevision, onStarted }: PlanViewProps & {
     <div className="workspace-page mx-auto flex w-full max-w-[60rem] flex-col gap-5">
       {resolvedStage === "energy" ? (
         <Card className="overflow-hidden p-0">
-          <div className="bg-action-soft px-5 py-4 sm:px-7">
-            <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> 今日计划 · 01</p>
+          <div className="border-b border-line bg-sunken/70 px-5 py-4 sm:px-7">
+            <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> DAILY PLAN · 01</p>
             <h1 className="plan-page-title mt-1 text-ink">今天有多少力气？</h1>
-            <p className="t-body mt-2 text-ink-2">按能拿出的时间安排，不按应该做多少。</p>
+            <p className="t-caption mt-1.5 text-ink-2">按能拿出的时间安排，不按应该做多少。</p>
           </div>
           <div className="mt-4">
             <EnergyPicker className="px-5 sm:px-7" value={energyChoice} onChange={setSelectedEnergy} disabled={busy} />
@@ -369,8 +369,8 @@ function PlanDayView({ targetDay, targetRevision, onStarted }: PlanViewProps & {
 
       {resolvedStage === "pick" ? (
         <Card className="overflow-hidden p-0">
-          <div className="bg-action-soft px-5 py-4 sm:px-7">
-            <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> 今日计划 · 02</p>
+          <div className="border-b border-line bg-sunken/70 px-5 py-4 sm:px-7">
+            <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> DAILY PLAN · 02</p>
             <h1 className="plan-page-title mt-1 text-ink">今天想安排哪几件？</h1>
             <p className="t-caption mt-1.5 text-ink-2">
               挑几件最想留给今天的事；选不下时，留一件也可以。
@@ -555,12 +555,12 @@ function PlanDayView({ targetDay, targetRevision, onStarted }: PlanViewProps & {
 
       {resolvedStage === "overview" && plan ? (
         <Card className="overflow-hidden p-0">
-          <div className="flex flex-wrap items-start justify-between gap-3 bg-action-soft px-5 py-5 sm:px-7">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line bg-sunken/70 px-5 py-5 sm:px-7">
             <div>
-              <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> 今日计划</p>
+              <p className="section-kicker eyebrow"><CalendarDays size={13} aria-hidden /> DAILY PLAN</p>
               <h1 className="plan-page-title mt-1 text-ink">今天的安排</h1>
-              <p className="num t-caption mt-1 text-ink-2">
-                {energyMeta(plan.energy).label} · 容量约 {plan.capacityMin} 分钟
+              <p className="num t-caption mt-1 font-mono text-ink-2">
+                {energyMeta(plan.energy).label} · CAPACITY {plan.capacityMin} MIN
               </p>
             </div>
             <Button variant="ghost" size="sm" onClick={enterEnergy} disabled={busy}>

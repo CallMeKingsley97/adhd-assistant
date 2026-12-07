@@ -80,9 +80,16 @@ export function PrivacyView() {
 
   return (
     <div className="space-y-4">
-      <Card className="p-5">
-        <h2 className="t-h2 text-ink">导出</h2>
-        <p className="t-caption mt-1 text-ink-2">
+      <Card className="overflow-hidden p-0">
+        <div className="flex items-baseline justify-between border-b border-line bg-sunken/60 px-5 py-3.5">
+          <div className="flex items-baseline gap-2.5">
+            <span className="font-mono text-[11px] font-semibold text-action">01</span>
+            <h2 className="t-h2 text-ink">导出本机数据</h2>
+          </div>
+          <span className="font-mono text-[10px] tracking-[0.14em] text-ink-3 uppercase">LOCAL EXPORT</span>
+        </div>
+        <div className="p-5">
+        <p className="t-caption text-ink-2">
           文件只写到本机；内容包含任务、步骤与记录。
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -116,11 +123,19 @@ export function PrivacyView() {
             </p>
           </div>
         ) : null}
+        </div>
       </Card>
 
-      <Card className="p-5">
-        <h2 className="t-h2 text-ink">授权</h2>
-        <p className="t-caption mt-1 text-ink-2">每一项都可以单独撤回；撤回不影响基础功能。</p>
+      <Card className="overflow-hidden p-0">
+        <div className="flex items-baseline justify-between border-b border-line bg-sunken/60 px-5 py-3.5">
+          <div className="flex items-baseline gap-2.5">
+            <span className="font-mono text-[11px] font-semibold text-action">02</span>
+            <h2 className="t-h2 text-ink">授权矩阵</h2>
+          </div>
+          <span className="font-mono text-[10px] tracking-[0.14em] text-ink-3 uppercase">CONSENT MATRIX</span>
+        </div>
+        <div className="p-5">
+        <p className="t-caption text-ink-2">每一项都可以单独撤回；撤回不影响基础功能。</p>
         <ul className="mt-2 divide-y divide-line">
           {CONSENT_ORDER.map((id) => (
             <li key={id} className="flex items-center justify-between gap-3 py-3">
@@ -134,11 +149,19 @@ export function PrivacyView() {
             </li>
           ))}
         </ul>
+        </div>
       </Card>
 
-      <Card className="p-5">
-        <h2 className="t-h2 text-ink">删除</h2>
-        <p className="t-caption mt-1 text-ink-2">
+      <Card className="overflow-hidden p-0">
+        <div className="flex items-baseline justify-between border-b border-line bg-sunken/60 px-5 py-3.5">
+          <div className="flex items-baseline gap-2.5">
+            <span className="font-mono text-[11px] font-semibold text-action">03</span>
+            <h2 className="t-h2 text-ink">清除全部数据</h2>
+          </div>
+          <span className="font-mono text-[10px] tracking-[0.14em] text-ink-3 uppercase">WIPE LOCAL</span>
+        </div>
+        <div className="p-5">
+        <p className="t-caption text-ink-2">
           删除本机全部任务、步骤、记录与设置。删除后无法恢复。
         </p>
         <div className="mt-3">
@@ -146,6 +169,7 @@ export function PrivacyView() {
             <Trash2 size={15} aria-hidden />
             删除全部数据
           </Button>
+        </div>
         </div>
       </Card>
 

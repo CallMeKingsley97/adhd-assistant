@@ -1,158 +1,171 @@
 @layer components {
+  /* ============================================================
+   * MONO PULSE 空间布局：去侧边栏，顶部遥测栏 + 中央聚焦舞台 + 底部悬浮空间坞
+   * ============================================================ */
   .workspace {
-    --workspace-rail-width: 12.25rem;
     position: relative;
-    display: grid;
-    grid-template-columns: var(--workspace-rail-width) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     height: 100%;
-    background:
-      radial-gradient(ellipse 75% 42% at 62% 0%, var(--canvas-glow), transparent 70%),
-      var(--bg-canvas);
+    min-height: 0;
+    background-color: var(--bg-canvas);
+    background-image:
+      radial-gradient(ellipse 72% 40% at 50% 0%, var(--canvas-glow), transparent 68%),
+      radial-gradient(var(--dot-pattern) 1px, transparent 1px);
+    background-size: 100% 100%, 22px 22px;
   }
 
-  .workspace-titlebar { display: none; }
-
-  [data-window-chrome="macos"] .workspace {
-    /* 原生窗口按钮使用逻辑像素，标题栏不随应用字号放大。 */
-    grid-template-rows: 40px minmax(0, 1fr);
-  }
-
-  [data-window-chrome="macos"] .workspace-titlebar {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: var(--workspace-rail-width) minmax(0, 1fr);
+  .spatial-topbar {
+    position: relative;
+    z-index: var(--z-sticky);
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 52px;
+    border-bottom: 1px solid var(--border);
+    padding: 0 1.25rem;
+    background: var(--bg-rail);
     user-select: none;
     -webkit-user-select: none;
   }
 
-  .workspace-titlebar-controls {
-    border-inline-end: 1px solid var(--border);
-    background: var(--bg-rail);
-  }
-
-  .workspace-titlebar-content {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    padding-inline: clamp(1rem, 3.4vw, 2.75rem);
-    background: transparent;
-    color: var(--ink-secondary);
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1;
-  }
-
-  /* Tauri 的拖动区域不自动继承到子元素，文字让鼠标命中容器。 */
-  .workspace-titlebar-content > span { pointer-events: none; }
-  .workspace-titlebar-label,
-  .workspace-titlebar-divider { color: var(--ink-tertiary); }
-  .workspace-titlebar-note {
-    margin-inline-start: auto;
-    color: var(--ink-tertiary);
-    font-size: 11px;
-    font-weight: 400;
-    letter-spacing: 0.06em;
-  }
-
-  .workspace-rail {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    gap: 1.5rem;
-    overflow-y: auto;
-    border-inline-end: 1px solid var(--border);
-    padding: 1.375rem 0.875rem 1rem;
-    background: var(--bg-rail);
-  }
-
-  @supports (backdrop-filter: blur(20px)) {
-    .workspace-rail {
-      background: color-mix(in srgb, var(--bg-rail) 84%, transparent);
-      backdrop-filter: blur(22px) saturate(155%);
-      -webkit-backdrop-filter: blur(22px) saturate(155%);
+  @supports (backdrop-filter: blur(18px)) {
+    .spatial-topbar {
+      background: color-mix(in srgb, var(--bg-canvas) 80%, transparent);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
     }
   }
 
-  .workspace > main { min-width: 0; }
-
-  .workspace-nav { display: grid; gap: 0.25rem; }
-
-  .workspace-rail-footer {
-    display: flex;
-    flex-direction: column;
-    gap: 0.625rem;
-    margin-block-start: auto;
+  /* macOS 原生交通灯按钮位于左上角，顶部遥测栏自动为其留出 80px 左边距 */
+  [data-window-chrome="macos"] .spatial-topbar {
+    padding-inline-start: 5.25rem;
+    min-height: 46px;
   }
 
-  .workspace-nav-button {
+  .workspace > main {
     position: relative;
-    isolation: isolate;
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    min-height: 2.5rem;
-    padding: 0.375rem 0.75rem;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    text-align: start;
-    white-space: nowrap;
-    color: var(--ink-secondary);
-    transition: color 160ms ease, transform 90ms ease-out;
-  }
-
-  .workspace-nav-button:hover { color: var(--ink); }
-  .workspace-nav-button:active { transform: scale(0.975); }
-
-  .workspace-nav-button[aria-current="page"] {
-    color: var(--action);
-    font-weight: 600;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
   }
 
   .workspace-page {
     width: 100%;
-    max-width: 78rem;
+    max-width: 68rem;
     margin-inline: auto;
-    padding: clamp(1rem, 3.4vw, 2.75rem);
+    padding: clamp(1.25rem, 3vw, 2.25rem) clamp(1rem, 3vw, 2.5rem) 6.5rem;
+  }
+
+  .settings-page {
+    width: 100%;
+    max-width: 52rem;
+    margin-inline: auto;
+    padding: clamp(1.25rem, 3vw, 2rem) clamp(1rem, 3vw, 2.25rem) 3rem;
   }
 
   .workspace-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
-    gap: 1rem;
+    gap: 1.25rem;
   }
 
-  @media (min-width: 53rem) {
-    .workspace-grid { grid-template-columns: minmax(0, 2.35fr) minmax(10.75rem, 1fr); }
+  @media (min-width: 56rem) {
+    .workspace-grid {
+      grid-template-columns: minmax(0, 2.3fr) minmax(13rem, 1fr);
+    }
   }
 
+  /* 底部悬浮玻璃空间坞（Spatial Dock） */
+  .spatial-dock-wrap {
+    pointer-events: none;
+    position: absolute;
+    inset-inline: 0;
+    bottom: 1rem;
+    z-index: var(--z-sticky);
+    display: flex;
+    justify-content: center;
+    padding-inline: 1rem;
+  }
+
+  .spatial-dock {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    padding: 0.3rem;
+    background: var(--dock-surface);
+    box-shadow: inset 0 1px 0 var(--highlight-top), var(--shadow-elevation-float);
+  }
+
+  @supports (backdrop-filter: blur(22px)) {
+    .spatial-dock {
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+    }
+  }
+
+  .spatial-dock-btn {
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    height: 2.35rem;
+    padding: 0 1rem;
+    border-radius: var(--radius-pill);
+    color: var(--ink-secondary);
+    white-space: nowrap;
+    transition: color 150ms ease, transform 90ms ease-out;
+  }
+
+  .spatial-dock-btn:hover {
+    color: var(--ink);
+  }
+
+  .spatial-dock-btn:active {
+    transform: scale(0.96);
+  }
+
+  .spatial-dock-btn[aria-current="page"] {
+    color: var(--action-fg);
+    font-weight: 600;
+  }
+
+  /* 排版标题 */
   .editorial-title {
     font-family: var(--font-editorial);
     font-size: var(--text-display);
     font-weight: 700;
     line-height: var(--text-display-lh);
-    letter-spacing: -0.022em;
+    letter-spacing: -0.03em;
     font-optical-sizing: auto;
     overflow-wrap: anywhere;
   }
 
   .plan-page-title {
     font-family: var(--font-editorial);
-    font-size: clamp(1.7rem, 3.4vw, 2.5rem);
+    font-size: clamp(1.5rem, 3vw, 2.15rem);
     font-weight: 700;
-    line-height: 1.24;
-    letter-spacing: -0.02em;
+    line-height: 1.22;
+    letter-spacing: -0.025em;
     font-optical-sizing: auto;
     overflow-wrap: anywhere;
   }
 
   .eyebrow {
-    font: 600 0.6875rem/1.5 var(--font-mono);
-    letter-spacing: 0.12em;
+    font: 600 0.6875rem/1.4 var(--font-mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
   }
 
+  /* 聚光单体（Focus Monolith） */
   .spotlight {
     position: relative;
     isolation: isolate;
@@ -160,9 +173,9 @@
     min-width: 0;
     flex-direction: column;
     border: 1px solid var(--spotlight-line);
-    border-radius: calc(var(--radius-lg) + 0.375rem);
-    padding: clamp(1.25rem, 3.2vw, 2.25rem);
-    background: linear-gradient(134deg, var(--spotlight), var(--spotlight-deep));
+    border-radius: calc(var(--radius-lg) + 0.25rem);
+    padding: clamp(1.35rem, 3vw, 2.25rem);
+    background: linear-gradient(155deg, var(--spotlight), var(--spotlight-deep));
     color: var(--spotlight-ink);
     box-shadow: inset 0 1px 0 var(--highlight-spotlight), var(--shadow-spotlight);
     --focus-ring: var(--spotlight-accent);
@@ -176,90 +189,74 @@
     border-radius: inherit;
     pointer-events: none;
     background:
-      radial-gradient(circle at 92% 14%, var(--spotlight-orbit) 0%, transparent 46%),
-      radial-gradient(circle at 96% 12%, var(--spotlight-orbit) 0.24rem, transparent 0.3rem,
-      transparent 2.9rem, var(--spotlight-orbit) 2.95rem, transparent 3rem,
-      transparent 4.8rem, var(--spotlight-orbit-soft) 4.85rem, transparent 4.9rem,
-      transparent 6.7rem, var(--spotlight-orbit-soft) 6.75rem, transparent 6.8rem);
-    -webkit-mask-image: linear-gradient(to left, #000 5%, transparent 58%);
-    mask-image: linear-gradient(to left, #000 5%, transparent 58%);
+      radial-gradient(360px circle at var(--monolith-mx, 86%) var(--monolith-my, 12%), var(--spotlight-orbit), transparent 62%),
+      radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+    background-size: 100% 100%, 20px 20px;
   }
 
-  .spotlight-label, .section-kicker {
+  .spotlight-label,
+  .section-kicker {
     display: inline-flex;
     align-items: center;
     gap: 0.45rem;
   }
 
-  .spotlight-label { color: var(--spotlight-accent); }
-  .spotlight-muted { color: var(--spotlight-muted); }
-  .section-kicker { color: var(--action); }
+  .spotlight-label {
+    color: var(--spotlight-accent);
+  }
+  .spotlight-muted {
+    color: var(--spotlight-muted);
+  }
+  .section-kicker {
+    color: var(--action);
+  }
 
   .spotlight-step {
     border: 1px solid var(--spotlight-step-line);
     border-radius: calc(var(--radius-md) + 0.125rem);
     background: var(--spotlight-step);
-    padding: 1rem 1.125rem;
-    box-shadow: inset 0 1px 0 rgba(255, 245, 235, 0.08);
+    padding: 1.05rem 1.2rem;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 
   @supports (backdrop-filter: blur(12px)) {
     .spotlight-step {
-      backdrop-filter: blur(12px) saturate(135%);
-      -webkit-backdrop-filter: blur(12px) saturate(135%);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
     }
   }
 
+  /* 专注心流反应堆舞台 */
   .session-stage {
-    min-height: min(100%, 44rem);
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius-lg) + 0.375rem);
-    padding: clamp(1.5rem, 4vw, 2.75rem);
+    position: relative;
+    overflow: hidden;
+    min-height: min(100%, 40rem);
+    border: 1px solid var(--border-strong);
+    border-radius: calc(var(--radius-lg) + 0.35rem);
+    padding: clamp(1.5rem, 3.6vw, 2.5rem);
     background:
-      radial-gradient(ellipse 70% 48% at 50% 6%, color-mix(in srgb, var(--action-soft) 85%, transparent), transparent 68%),
-      radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--time-soft) 38%, transparent), transparent 60%),
+      radial-gradient(ellipse 68% 45% at 50% 0%, var(--action-soft), transparent 65%),
       var(--bg-surface);
     box-shadow: inset 0 1px 0 var(--highlight-top), var(--shadow-card);
     text-align: center;
   }
 
   @media (max-width: 44rem) {
-    .workspace {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
+    .spatial-topbar {
+      padding: 0 0.75rem;
     }
 
-    [data-window-chrome="macos"] .workspace {
-      grid-template-rows: 40px auto minmax(0, 1fr);
+    [data-window-chrome="macos"] .spatial-topbar {
+      padding-inline-start: 4.85rem;
     }
 
-    [data-window-chrome="macos"] .workspace-titlebar {
-      grid-template-columns: 100px minmax(0, 1fr);
+    .spatial-topbar-hide-sm {
+      display: none;
     }
 
-    .workspace-titlebar-controls { border-inline-end: 0; }
-    .workspace-titlebar-content { padding-inline: 1rem; }
-    .workspace-titlebar-note { display: none; }
-
-    .workspace-rail {
-      flex-direction: row;
-      align-items: center;
-      gap: 0.5rem;
-      overflow: visible;
-      border-inline-end: 0;
-      border-bottom: 1px solid var(--border);
-      padding: 0.45rem 0.625rem;
+    .spatial-dock-btn {
+      padding: 0 0.75rem;
+      gap: 0.35rem;
     }
-
-    .workspace-nav { display: flex; flex: 1; justify-content: center; }
-    .workspace-nav-button { min-width: 0; gap: 0.35rem; padding-inline: 0.55rem; }
-    .workspace-brand-copy,
-    .workspace-rail-footer > div:first-child { display: none; }
-    .workspace-rail-footer { flex-direction: row; align-items: center; gap: 0.25rem; margin-block-start: 0; }
-    .workspace-rail-footer > button > span { display: none; }
-  }
-
-  @media (max-width: 26rem) {
-    .workspace-nav-button svg { display: none; }
   }
 }

@@ -19,7 +19,7 @@
     transition: background-color 220ms ease, color 220ms ease;
   }
 
-  /* 捕获窗与悬浮条是透明浮窗，不铺纸底。 */
+  /* 捕获窗与悬浮条是透明浮窗，不铺底色。 */
   html[data-window="capture"] body,
   html[data-window="bar"] body {
     background: transparent;
@@ -60,12 +60,12 @@
   }
 
   ::-webkit-scrollbar {
-    width: 0.625rem;
-    height: 0.625rem;
+    width: 0.55rem;
+    height: 0.55rem;
   }
 
   ::-webkit-scrollbar-thumb {
-    border: 0.1875rem solid transparent;
+    border: 0.16rem solid transparent;
     border-radius: var(--radius-pill);
     background-clip: content-box;
     background-color: var(--border-strong);
@@ -77,12 +77,12 @@
 }
 
 @layer utilities {
-  /* ---- 字号阶梯（Apple 光学字距：大字收紧，小字微展） ---- */
+  /* ---- 字号阶梯（精密光学字距：大字收紧，小字微展） ---- */
   .t-display {
     font-size: var(--text-display);
     line-height: var(--text-display-lh);
-    font-weight: 600;
-    letter-spacing: -0.024em;
+    font-weight: 700;
+    letter-spacing: -0.03em;
     font-optical-sizing: auto;
   }
 
@@ -90,7 +90,7 @@
     font-size: var(--text-h1);
     line-height: var(--text-h1-lh);
     font-weight: 600;
-    letter-spacing: -0.018em;
+    letter-spacing: -0.02em;
     font-optical-sizing: auto;
   }
 
@@ -106,14 +106,14 @@
     font-size: var(--text-body);
     line-height: var(--text-body-lh);
     font-weight: 400;
-    letter-spacing: -0.003em;
+    letter-spacing: -0.004em;
   }
 
   .t-body-strong {
     font-size: var(--text-body-strong);
     line-height: var(--text-body-strong-lh);
     font-weight: 500;
-    letter-spacing: -0.005em;
+    letter-spacing: -0.006em;
   }
 
   .t-caption {
@@ -127,20 +127,19 @@
     font-size: var(--text-micro);
     line-height: var(--text-micro-lh);
     font-weight: 500;
-    letter-spacing: 0.016em;
+    letter-spacing: 0.02em;
   }
 
   .t-timer {
     font-family: var(--font-mono);
     font-size: var(--text-timer);
     line-height: var(--text-timer-lh);
-    font-weight: 500;
-    letter-spacing: -0.03em;
+    font-weight: 700;
+    letter-spacing: -0.04em;
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum";
   }
 
-  /* 所有数字默认等宽，避免每秒跳动导致时间盲用户难读。 */
   .num {
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum";
@@ -150,7 +149,16 @@
     font-family: var(--font-mono);
   }
 
-  /* ---- Apple 半透明材质与高光边线（不支持或开启减弱透明时自动回退） ---- */
+  /* ---- 建筑微点阵背景 ---- */
+  .mono-canvas {
+    background-color: var(--bg-canvas);
+    background-image:
+      radial-gradient(ellipse 72% 42% at 50% 0%, var(--canvas-glow), transparent 68%),
+      radial-gradient(var(--dot-pattern) 1px, transparent 1px);
+    background-size: 100% 100%, 22px 22px;
+  }
+
+  /* ---- 光学半透明材质与高光边线 ---- */
   .surface-float {
     background-color: var(--bg-surface);
     box-shadow: inset 0 1px 0 var(--highlight-top), var(--shadow-elevation-float);
@@ -158,9 +166,9 @@
 
   @supports (backdrop-filter: blur(20px)) {
     .surface-float {
-      background-color: color-mix(in srgb, var(--bg-surface) 84%, transparent);
-      backdrop-filter: blur(24px) saturate(175%);
-      -webkit-backdrop-filter: blur(24px) saturate(175%);
+      background-color: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+      backdrop-filter: blur(24px) saturate(160%);
+      -webkit-backdrop-filter: blur(24px) saturate(160%);
     }
   }
 
@@ -171,8 +179,8 @@
   @supports (background-color: color-mix(in srgb, var(--bg-canvas) 96%, transparent)) {
     .overlay-canvas {
       background-color: color-mix(in srgb, var(--bg-canvas) 94%, transparent);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
     }
   }
 
@@ -183,9 +191,9 @@
 
   @supports (backdrop-filter: blur(20px)) {
     .bar-surface {
-      background-color: color-mix(in srgb, var(--bg-surface) 82%, transparent);
-      backdrop-filter: blur(26px) saturate(185%);
-      -webkit-backdrop-filter: blur(26px) saturate(185%);
+      background-color: color-mix(in srgb, var(--bg-surface) 86%, transparent);
+      backdrop-filter: blur(26px) saturate(160%);
+      -webkit-backdrop-filter: blur(26px) saturate(160%);
     }
   }
 
@@ -224,11 +232,28 @@
     transform: scale(0.975);
   }
 
+  /* 唯一信号色主按钮的微流光扫描 */
+  .signal-sheen {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .signal-sheen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(110deg, transparent 28%, rgba(255, 255, 255, 0.24) 50%, transparent 72%);
+    transform: translateX(-130%);
+    animation: signal-sweep 4.4s ease-in-out infinite;
+  }
+
   @media (prefers-reduced-transparency: reduce) {
     .surface-float,
     .overlay-canvas,
     .bar-surface,
-    .workspace-rail,
+    .spatial-topbar,
+    .spatial-dock,
     .spotlight-step {
       background-color: var(--bg-surface) !important;
       backdrop-filter: none !important;
@@ -262,9 +287,57 @@
     transition: stroke-dashoffset var(--dur-ring) linear;
   }
 
-  /* 进行中块的呼吸：只动透明度，不引起布局或焦点环抖动。 */
   .time-pulse {
     animation: time-breathe var(--dur-pulse) ease-in-out infinite;
+  }
+
+  .eq-bar-1 {
+    animation: eq-wave 0.9s ease-in-out infinite;
+  }
+  .eq-bar-2 {
+    animation: eq-wave 0.65s ease-in-out infinite 0.15s;
+  }
+  .eq-bar-3 {
+    animation: eq-wave 1.05s ease-in-out infinite 0.3s;
+  }
+
+  .mono-radar-ring {
+    animation: mono-radar-expand 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .mono-radar-ring-delay {
+    animation: mono-radar-expand 1.05s cubic-bezier(0.16, 1, 0.3, 1) 160ms forwards;
+  }
+}
+
+@keyframes mono-radar-expand {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes signal-sweep {
+  0%,
+  65% {
+    transform: translateX(-130%);
+  }
+  100% {
+    transform: translateX(135%);
+  }
+}
+
+@keyframes eq-wave {
+  0%,
+  100% {
+    height: 4px;
+  }
+  50% {
+    height: 13px;
   }
 }
 
@@ -288,7 +361,6 @@
   }
 }
 
-/* 系统偏好减少动效时兜底：即使组件未使用时长变量，也不播放动画。 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -308,7 +380,6 @@
   transition-duration: 0ms !important;
 }
 
-/* 呼吸块：透明度在 .55 与 1 之间缓慢起落。语义文案始终可见，动画只是点缀。 */
 @keyframes time-breathe {
   from,
   to {

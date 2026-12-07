@@ -21,20 +21,20 @@ export function ToastViewport() {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-6 z-[var(--z-toast)] flex justify-center px-4"
+      className="pointer-events-none fixed inset-x-0 bottom-20 z-[var(--z-toast)] flex justify-center px-4"
     >
       <AnimatePresence mode="wait">
         {toast ? (
           <motion.div
             key={toast.id}
-            initial={{ opacity: 0, y: 14, scale: 0.96 }}
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
             transition={SPRING_BOUNCY}
           >
-            <FloatingCard className="flex max-w-[32rem] items-center gap-2 px-4 py-2.5">
-              <CheckCircle2 size={16} aria-hidden className="shrink-0 text-evidence" />
-              <span className="t-caption text-ink">{toast.text}</span>
+            <FloatingCard className="flex max-w-[32rem] items-center gap-2.5 rounded-pill border-line-strong px-4 py-2">
+              <CheckCircle2 size={15} aria-hidden className="shrink-0 text-action" />
+              <span className="t-caption font-medium text-ink">{toast.text}</span>
             </FloatingCard>
           </motion.div>
         ) : null}

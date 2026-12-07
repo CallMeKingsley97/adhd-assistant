@@ -9,7 +9,7 @@ if (!root) throw new Error("缺少 #root");
 
 createRoot(root).render(
   <Providers windowKind="settings">
-    <div className="h-screen overflow-y-auto">
+    <div className="mono-canvas h-screen overflow-y-auto text-ink">
       <SettingsView />
     </div>
   </Providers>,

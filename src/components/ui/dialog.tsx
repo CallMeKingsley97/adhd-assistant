@@ -28,11 +28,11 @@ export function DialogContent({
 }: DialogContentProps) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-[var(--z-overlay)] bg-[var(--overlay-dim)] backdrop-blur-[3px] transition-opacity" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-[var(--z-overlay)] bg-[var(--overlay-dim)] backdrop-blur-[6px] transition-opacity" />
       <DialogPrimitive.Content
         className={cn(
           "surface-float fixed left-1/2 top-1/2 z-[var(--z-modal)] max-h-[85vh] -translate-x-1/2 -translate-y-1/2",
-          "overflow-y-auto rounded-card border border-line p-6 shadow-float anim-result",
+          "overflow-y-auto rounded-card border border-line-strong p-6 shadow-float anim-result",
           widthClass,
           className,
         )}

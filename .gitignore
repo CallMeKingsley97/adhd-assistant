@@ -22,6 +22,7 @@ dist-ssr/
 artifacts/**/db.sqlite3*
 artifacts/**/logs/
 artifacts/**/draft.json
+artifacts/titlebar-redesign-2026-12-05/
 
 # IDE / OS
 .DS_Store
@@ -41,3 +42,6 @@ artifacts/**/draft.json
 
 .devflow/
 
+# devflow 工具链配置（与 .claude/ 同类，仅本地）
+.codex/
+.agents/

@@ -149,9 +149,18 @@ export function LlmProfilesSection() {
   }
 
   return (
-    <Card className="p-5">
-      <h2 className="t-h2 text-ink">模型连接</h2>
-      <p className="t-caption mt-1 text-ink-2">
+    <Card className="overflow-hidden p-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line bg-sunken/60 px-5 py-3.5">
+        <div className="flex items-baseline gap-2.5">
+          <span className="font-mono text-[11px] font-semibold text-action">04</span>
+          <h2 className="t-h2 text-ink">模型连接</h2>
+        </div>
+        <span className="font-mono text-[10px] tracking-[0.14em] text-ink-3 uppercase">
+          LLM PROFILES
+        </span>
+      </div>
+      <div className="p-5">
+      <p className="t-caption text-ink-2">
         费用由你配置的服务商计算；应用不设每日对话次数上限。API Key
         加密保存在本机，保存后不再显示。
       </p>
@@ -339,6 +348,7 @@ export function LlmProfilesSection() {
             </div>
           </div>
         )}
+      </div>
       </div>
     </Card>
   );
