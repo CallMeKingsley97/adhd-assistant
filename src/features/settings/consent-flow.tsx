@@ -41,8 +41,23 @@ export function ConsentFlow({
     if (!isCurrent() || busy) return;
     // 版本只认后端下发的；拿不到就别发请求——发一个猜的版本只会换来 E001，
     // 用户看到的却是「同意失败」，比不动更让人困惑。
+    //
+    // 但也不能就此停住：早期 `settings_get` 在应用状态就绪前会失败，
+    // 而 settings store 只水合一次。这里主动补一次读取，把 consentVersion
+    // 补上，而不是让用户对着一个永远点不动的按钮等下去。
     if (!consentVersion) {
-      setError("设置还没加载完，稍等一下再试。");
+      setBusy(true);
+      setError(null);
+      try {
+        await useSettingsStore.getState().load();
+        if (!isCurrent()) return;
+        if (!useSettingsStore.getState().consentVersion) {
+          setError("设置还没加载完，稍等一下再试。");
+        }
+        // 拿到版本后不自动替用户做选择：让用户再看一眼四要素再点。
+      } finally {
+        if (isCurrent()) setBusy(false);
+      }
       return;
     }
     setBusy(true);

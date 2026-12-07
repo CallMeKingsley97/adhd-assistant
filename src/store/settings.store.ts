@@ -40,6 +40,37 @@ interface SettingsState {
 
 export const useSettingsStore = create<SettingsState>((set, get) => {
   let readSequence = 0;
+  /**
+   * 失败重试：窗口在 Tauri `setup()` 之前就已创建，首次安装时建库与
+   * Keychain 主密钥初始化较慢，页面会先于应用状态就绪发起 `settings_get`，
+   * 命中「state not managed」。这个失败是瞬时的，但 store 只在启动时
+   * 水合一次，不重试就会让 `consentVersion` 永久为空——同意卡显示
+   * 「版本 —」，用户点同意永远只会得到「设置还没加载完」。
+   *
+   * 退避上限 8 秒；成功读取后自动停止。
+   */
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryDelay = 400;
+  const MAX_RETRY_DELAY = 8000;
+
+  function cancelRetry(): void {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function scheduleRetry(): void {
+    if (retryTimer !== null) return;
+    if (typeof window === "undefined") return;
+    const delay = retryDelay;
+    retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void get().load();
+    }, delay);
+  }
+
   return {
   settings: null,
   consents: {},
@@ -75,10 +106,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
         loading: false,
         error: null,
       });
+      // 已水合：清掉退避状态，后续失败（如清库后重读）从头计起。
+      cancelRetry();
+      retryDelay = 400;
     } catch (error) {
       assertDataGeneration(generation);
       if (sequence !== readSequence) return;
       set({ loading: false, error: errorMessage(error) });
+      scheduleRetry();
     }
   },
 
@@ -112,6 +147,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
 
   clear() {
     readSequence += 1;
+    cancelRetry();
+    retryDelay = 400;
     set({ settings: null, consents: {}, consentVersion: null, deleteConfirmToken: null,
       llmProfiles: [], llmActiveId: null, loading: false, error: null });
   },

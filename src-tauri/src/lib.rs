@@ -120,13 +120,42 @@ pub fn run() {
                 adhd_shell::scheduler::spawn_loops(ctx_for_scheduler);
             });
 
-            // 启动后收尾（热键、悬浮条、草稿恢复提示）
+            app.manage(state);
+
+            // 窗口在状态就绪之后才创建。
+            //
+            // Tauri 会在 `setup()` **之前**按 `tauri.conf.json` 建好所有窗口
+            // （`create` 默认为 true）。此时 `TauriState` 还没 `manage()`，
+            // 而首次安装要建库、迁移、首次访问 Keychain（macOS 还会弹系统授权框），
+            // 页面 JS 往往抢先就绪并发起 `settings_get`，命中
+            // 「state not managed」——前端只水合一次设置，失败后
+            // `consentVersion` 永远为空，同意卡就永久卡在「设置还没加载完」。
+            //
+            // 改为在这里按配置逐个建窗口：命令可用性与窗口可见性同时成立，
+            // 不再存在「页面已就绪、后端还没装好」的窗口期。
+            if let Err(err) = create_configured_windows(app.handle()) {
+                // 主窗是应用唯一的常驻入口，建不出来就没有可用界面；
+                // 其余窗口可在首次使用时由 platform 层按需重建，失败只降级。
+                tracing::warn!(target: "adhd_tauri", error = %err, "create windows failed");
+                if app.get_webview_window("main").is_none() {
+                    return Err(format!("create main window: {err}").into());
+                }
+            }
+
+            // 启动后收尾（热键、悬浮条、草稿恢复提示）。
+            //
+            // 必须排在建窗之后：`set_bar_visible` 在悬浮条窗口不存在时会
+            // 按需创建它，与上面的批量建窗并发抢同一个 label 会有一个失败。
             let ctx_after = ctx.clone();
             tauri::async_runtime::spawn(async move {
                 state::after_setup(&ctx_after).await;
             });
 
-            app.manage(state);
+            // 主窗可见性兜底：窗口被隐藏了，应用就没有可用入口。
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.show();
+            }
+
             Ok(())
         })
         // 主窗关闭按 closeBehavior 分流：询问 / 隐藏到托盘 / 退出。
@@ -209,4 +238,19 @@ pub fn run() {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run_mobile() {
     run();
+}
+
+/// 按 `tauri.conf.json` 创建全部窗口。
+///
+/// 所有窗口都带 `"create": false`，由这里在 `TauriState` 就绪后统一创建：
+/// 让「命令可用」与「页面可加载」在时间上重合，消除首启竞态。
+/// 已存在的窗口跳过，保证重复调用幂等。
+fn create_configured_windows(app: &tauri::AppHandle) -> tauri::Result<()> {
+    for config in &app.config().app.windows {
+        if app.get_webview_window(&config.label).is_some() {
+            continue;
+        }
+        tauri::WebviewWindowBuilder::from_config(app, config)?.build()?;
+    }
+    Ok(())
 }

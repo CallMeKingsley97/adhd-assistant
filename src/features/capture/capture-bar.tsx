@@ -16,7 +16,7 @@ import {
   isConsentRequired,
   isCrisisIntercepted,
 } from "../../lib/errors";
-import type { CaptureResult, ParsedTask } from "../../lib/ipc";
+import type { CaptureResult, ConsentId, ParsedTask } from "../../lib/ipc";
 import { ipc } from "../../lib/ipc";
 import { t } from "../../lib/i18n";
 import { SPRING_UI } from "../../lib/motion";
@@ -29,8 +29,7 @@ import {
   setCaptureHeight,
 } from "../../lib/windows";
 import { useUiStore } from "../../store/ui.store";
-
-const PREVIEW_PARSED: ParsedTask = {
+import { ConsentFlow } from "../settings/consent-flow";const PREVIEW_PARSED: ParsedTask = {
   taskId: "preview",
   title: "写周报",
   nextStep: {
@@ -46,7 +45,7 @@ const PREVIEW_PARSED: ParsedTask = {
   inference: "ai",
 };
 
-type Stage = "input" | "result" | "crisis";
+type Stage = "input" | "result" | "crisis" | "consent";
 
 export interface CaptureBarProps {
   previewStage?: Stage;
@@ -65,6 +64,17 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * 待同意的项与重试载荷。
+   *
+   * 捕获窗必须**在窗内**完成同意：它是 560×64 的透明浮窗，全屏 Dialog
+   * 的 `fixed inset-0` 以这条细条为视口，弹层会被裁得只剩标题，
+   * 按钮点不到，用户永远关不掉。
+   */
+  const [pendingConsent, setPendingConsent] = useState<{
+    consentId: ConsentId;
+    text: string;
+  } | null>(null);
   const [result, setResult] = useState<CaptureResult | null>(
     previewStage === "result"
       ? {
@@ -157,21 +167,46 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
       if (isCrisisIntercepted(caught)) {
         setStage("crisis");
       } else if (isConsentRequired(caught)) {
+        // 在窗内展开同意卡（窗口会被加高），不走全屏 Dialog。
         const consentId = consentIdFromError(caught) ?? "sensitive_health";
-        useUiStore.getState().openConsent(consentId, (granted) => {
-          if (!isCurrent()) return;
-          if (granted) {
-            void submit(value);
-          } else {
-            setError("好的，保持简化模式。需要时可以在设置里再授权。");
-          }
-        });
+        setPendingConsent({ consentId, text: value });
+        setStage("consent");
+        await setCaptureHeight(CAPTURE_HEIGHT.consent);
       } else {
         setError(errorMessage(caught));
       }
     } finally {
       if (isCurrent()) finishAction();
     }
+  }
+
+  /** 同意卡回退：回到输入态，保留用户原文，窗口收回输入高度。 */
+  async function leaveConsent(): Promise<void> {
+    setPendingConsent(null);
+    setStage("input");
+    if (!isPreview) await setCaptureHeight(CAPTURE_HEIGHT.input);
+  }
+
+  function onConsentDecided(granted: boolean): void {
+    const pending = pendingConsent;
+    setPendingConsent(null);
+    if (!pending) return;
+    if (granted) {
+      // 重新提交：窗口先收回输入高度，避免结果卡出现时留下空白。
+      setStage("input");
+      void setCaptureHeight(CAPTURE_HEIGHT.input)
+        .then(() => {
+          if (isCurrent()) void submit(pending.text);
+        })
+        .catch(() => {
+          // 调整高度失败不该吞掉用户刚刚做出的同意：照常重试提交。
+          if (isCurrent()) void submit(pending.text);
+        });
+      return;
+    }
+    setStage("input");
+    setError("好的，保持简化模式。需要时可以在设置里再授权。");
+    if (!isPreview) void setCaptureHeight(CAPTURE_HEIGHT.input).catch(() => undefined);
   }
 
   async function startNow(): Promise<void> {
@@ -346,6 +381,42 @@ export function CaptureBar({ previewStage, previewParsed, autoFocus = true }: Ca
             void setCaptureHeight(CAPTURE_HEIGHT.input);
           }}
         />
+      </div>
+    );
+  }
+
+  if (stage === "consent" && pendingConsent) {
+    return (
+      <div
+        className="anim-capture"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            void leaveConsent();
+          }
+        }}
+      >
+        <FloatingCard className="w-full overflow-hidden rounded-[18px] border-line-strong">
+          <div className="flex max-h-[calc(100vh-12px)] flex-col gap-2 overflow-y-auto p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="t-caption font-medium text-ink">需要你的同意</p>
+              <IconButton
+                label="先不授权，返回输入"
+                onClick={() => void leaveConsent()}
+                className="h-7 w-7 rounded-full hover:bg-sunken/80"
+              >
+                <X size={14} aria-hidden />
+              </IconButton>
+            </div>
+            {/* 不传 embedded：它会加第二层边框和内边距。外层 FloatingCard
+                已经是唯一的卡片容器，这里只要内容本身。 */}
+            <ConsentFlow
+              consentId={pendingConsent.consentId}
+              granted={false}
+              onDecided={onConsentDecided}
+            />
+          </div>
+        </FloatingCard>
       </div>
     );
   }

@@ -79,11 +79,13 @@ export async function syncNativeWindowTheme(theme: "light" | "dark"): Promise<vo
   }
 }
 
-/** 捕获窗三态高度（逻辑像素，与后端 `routes::capture::height` 保持一致）。 */
+/** 捕获窗四态高度（逻辑像素，与后端 `routes::capture::height` 保持一致）。 */
 export const CAPTURE_HEIGHT = {
   input: 64,
   result: 176,
   crisis: 340,
+  /** 窗内联同意卡：四要素 + 两个按钮，需完整可见。 */
+  consent: 460,
 } as const;
 
 /**

@@ -255,10 +255,23 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
       if (payload.reason === "delete_all" && fullWindow) {
         jobs.push(refreshTasks(), useSessionStore.getState().hydrate(), loadTodayPlan());
       }
-      void Promise.allSettled(jobs);
+      // 同意可能在另一个窗口里被处理（捕获窗内联同意、设置窗隐私页）。
+      // 各窗口的弹层是独立状态：不在这里收掉，用户就会看到一个
+      // 已经无效的「需要你的同意」一直浮着——这正是「同意完不消失」的成因之一。
+      const prompt = useUiStore.getState().consentPrompt;
+      void Promise.allSettled(jobs).then(() => {
+        if (!prompt || useUiStore.getState().consentPrompt !== prompt) return;
+        const latest = useSettingsStore.getState().consents[prompt.consentId];
+        if (latest?.granted !== true) return;
+        useUiStore.getState().closeConsent();
+        prompt.onDecided?.(true);
+      });
     },
   );
 
+  // 全局同意弹层只挂在主窗/设置窗。capture/bar 不订阅：
+  // 即便订阅了也无处渲染——捕获窗只有 64px 高，弹层会被裁成标题条；
+  // 悬浮条干脆没有弹层容器。捕获链路的同意由 capture-bar 内联处理。
   useAppEvent(
     EVENTS.consentRequired,
     (payload) => {
@@ -321,7 +334,11 @@ export function Providers({ children, windowKind, appearanceOverride }: Provider
       <Fragment key={generation}>
         {ready ? <ErrorBoundary>{children}</ErrorBoundary> : null}
         {windowKind !== "capture" && windowKind !== "bar" ? <CrisisDialog /> : null}
-        {windowKind !== "bar" ? <ConsentDialog /> : null}
+        {/* 捕获窗只有 560×64，Portal 的 fixed 视口就是这条细条：
+            同意弹层会被裁成一行标题，既看不到四要素也点不到按钮，
+            却会作为一条置顶残影一直浮在主界面上。捕获链路的同意
+            由 capture-bar 内联渲染，这里只给主窗/设置窗挂全局弹层。 */}
+        {windowKind !== "capture" && windowKind !== "bar" ? <ConsentDialog /> : null}
         {windowKind === "main" ? <CloseConfirmDialog /> : null}
         <ToastViewport />
       </Fragment>

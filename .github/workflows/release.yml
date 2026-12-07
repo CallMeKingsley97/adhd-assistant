@@ -72,36 +72,35 @@ jobs:
           tagName: v__VERSION__
           releaseName: "ADHD Focus Rescue v__VERSION__"
           releaseBody: |
-            This release rebuilds the entire interface around "MONO PULSE", a monochrome industrial-instrument design language with a single signal color, plus a celebration engine that gives finishing a focus session real emotional payoff.
+            Fixes three consent-screen defects that all showed up as "the consent card won't open, won't respond, or won't go away". Two root causes, symptoms split across macOS and Windows first-run paths.
 
-            **Highlights**
-            - Single-color discipline: 92% architectural black/white/grey plus 8% one signal color (`Fire Orange #FF5500` by default, switchable to Chrome or Sage), synced live across all four windows.
-            - Main window loses the sidebar for a full-canvas focus stage, with a top telemetry bar and a bottom glass spatial dock for Today / Ledger / Plan / Time; `⌘1–4`, `⌘N` and `⌘,` are unchanged.
-            - Focus timer becomes a 60-tick chronograph with a monochrome particle canvas and zero-dependency Web Audio soundscapes (brown noise / 40 Hz); audio nodes are released when focus ends.
-            - New celebration engine maps "done / moved a step / stopping here" to three distinct sensory rituals with synthesized chords, geometric badges and empathic copy that follows the configured tone.
-            - Ledger gains a 7-day evidence star chart rendered on canvas; the existing fact list and day review are fully preserved.
-            - Lightweight windows redesigned: the floating bar is a pure-black capsule with a 2 px signal progress line; the capture window is a minimal light-beam frame keeping the `1/2/3` shortcuts.
-            - Settings rebuilt as a numbered console with signal-color and celebration-sound switches; all application icons redrawn to match.
-
-            **Accessibility**
-            - High-contrast, color-vision-deficiency and reduced-motion overrides are all retained. With reduced motion, particles and 3D tilt are skipped in favor of geometric badges and the same affirming copy.
-            - Overtime stays a calm slate blue; no red failure states are introduced.
+            **Fixed**
+            - **Windows first install left the consent card stuck on "settings haven't finished loading".**
+              Tauri creates every window from `tauri.conf.json` *before* `setup()` runs, but the database, migrations and the Keychain master key are only attached to app state inside `setup()`. On a first install that work is slow (macOS also shows a system keychain prompt), so the WebView came up first and its initial `settings_get` hit "state not managed". Settings were hydrated once at startup with no retry, so the consent copy version stayed empty forever: the card showed "version —" and clicking a button did nothing but repeat the loading message.
+              Now all four windows use `"create": false` and are created by `create_configured_windows()` after `app.manage(state)`, so command availability and page loadability coincide. The settings store retries with backoff (400 ms up to 8 s), the consent card re-reads settings when the version is missing, and startup tasks that could create windows (hotkeys, floating-bar visibility) are deferred until after the batch create.
+            - **On macOS the "needs your consent" strip never disappeared after finishing.**
+              The capture window is 560×64, transparent and always-on-top, yet it also mounted the full-screen `ConsentDialog`. The Radix portal's `fixed inset-0` resolved against that thin strip, so the dialog was clipped down to a single title row with the buttons outside the viewport. It could not be dismissed and lingered on top of the main window.
+              The global consent dialog now renders only in the main and settings windows. The capture window uses an inline consent card instead: the window grows to 460 px so all four disclosure points and both buttons are visible, granting consent resubmits the original text automatically, and Esc or the close button returns to input. Consent dialogs in other windows now close themselves when `settings://changed` reports that the consent was granted elsewhere.
 
             **Upgrade**
-            - All 44 Tauri IPC contracts, the SQLite schema, keyboard shortcuts and existing verification scripts are unchanged. Existing local data carries over with no migration or reset.
+            - No IPC contract changes: all 44 commands, the SQLite schema, keyboard shortcuts and existing verification scripts remain compatible. Existing local data carries over with no migration or reset.
 
             **Validation**
-            - `pnpm typecheck`, `pnpm lint` and `pnpm build` pass with zero warnings.
-            - Regression scripts: `verify-mono-pulse` 30/30, `verify-mock-time` 181/181, `verify-close-to-tray` 56/56.
-            - 584 Rust workspace tests pass; no real multi-window native E2E was run.
+            - `pnpm typecheck`, `pnpm lint` and `pnpm build` pass.
+            - New `verify-consent-flow` script passes 21/21; existing `verify-mono-pulse` 30/30, `verify-mock-time` 181/181, `verify-close-to-tray` 56/56.
+            - `cargo check --workspace` passes; `cargo test -p adhd-shell` 234 pass.
+            - Verified in the browser mock: the inline consent card appears with version `v2` and full disclosure, granting resubmits and lands on the result card, a dialog in the main window closes when consent is granted elsewhere, and a failed first `settings_get` recovers the version through retry.
+
+            **Known limitations**
+            - UI verification was done in the browser mock. The real Tauri first-install timing (database creation and keychain authorization latency, window creation order) was **not** reproduced end to end; a clean reinstall on Windows is still worth doing to confirm the card shows "version v2".
+            - Bundles are unsigned and not notarized; system warnings are unchanged from previous releases.
 
             **Downloads**
-            - macOS: `.dmg` for Apple Silicon only. Unsigned and not notarized; see the README for the security warning.
-            - Windows: `.msi` / `.exe` (NSIS installer), unsigned; SmartScreen may show a warning.
+            - macOS: `.dmg` for Apple Silicon only.
+            - Windows: `.msi` / `.exe` (NSIS installer).
 
             **Privacy and AI**
             - Data stays on your device in SQLite and the system keychain.
-            - AI enhancement is optional. Configure your own model in Settings; environment configuration with `ADHD_LLM_BASE_URL`, `ADHD_LLM_MODEL`, and `ADHD_LLM_API_KEY` is also supported.
-            - No streaks, failure states, or completion rates—only a record of what you actually did.
+            - AI enhancement is optional. Configure your own model in Settings; `ADHD_LLM_BASE_URL`, `ADHD_LLM_MODEL` and `ADHD_LLM_API_KEY` remain supported as an environment fallback.
           releaseDraft: false
           prerelease: false
